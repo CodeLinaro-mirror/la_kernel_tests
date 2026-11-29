@@ -105,7 +105,7 @@ class MultiNetworkBaseTest(net_test.NetworkTest):
   # Stores sysctl values to write back when the test completes.
   saved_sysctls = {}
 
-  # Wether to output setup commands.
+  # Whether to output setup commands.
   DEBUG = False
 
   UID_RANGE_START = 2000
