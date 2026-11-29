@@ -251,7 +251,7 @@ class OptimisticAddressOkayTest(MultiInterfaceSourceAddressSelectionTest):
     self.SetUseOptimistic(self.test_ifname, 1)
     # Send a RA to start SLAAC and subsequent DAD.
     self.SendRA(self.test_netid, retranstimer=RETRANS_TIMER)
-    # Get flags and prove optimistism.
+    # Get flags and prove optimism.
     self.assertAddressHasExpectedAttributes(
         self.test_ip, self.test_ifindex, iproute.IFA_F_OPTIMISTIC)
 

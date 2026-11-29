@@ -81,7 +81,7 @@ OPTIONS="$OPTIONS IP_NF_TARGET_REJECT_SKERR IP6_NF_TARGET_REJECT_SKERR"
 #   default INIT_STACK_NONE
 # and thus presumably switches from INIT_STACK_NONE to INIT_STACK_ALL_ZERO
 #
-# My guess it that this is triggering some sort of UML and/or compiler bug...
+# My guess is that this is triggering some sort of UML and/or compiler bug...
 # Let's just turn it off... we don't care that much.
 OPTIONS="$OPTIONS INIT_STACK_NONE"
 
