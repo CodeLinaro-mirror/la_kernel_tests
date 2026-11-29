@@ -48,7 +48,7 @@ def InjectParameterizedTest(cls, param_list, name_generator):
   Args:
     cls: the class for which to inject all parameterized tests
     param_list: a list of tuples, where each tuple is a combination of
-        of parameters to test (i.e. representing a single test case)
+        parameters to test (i.e. representing a single test case)
     name_generator: A function that takes a combination of parameters and
         returns a string that identifies the test case.
   """

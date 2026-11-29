@@ -713,7 +713,7 @@ class XfrmFunctionalTest(xfrm_base.XfrmLazyTest):
     self._CheckGlobalPoliciesByMark(6)
 
   def _CheckUpdatePolicy(self, version):
-    """Tests that we can can update the template on a policy."""
+    """Tests that we can update the template on a policy."""
     family = net_test.GetAddressFamily(version)
     tmpl1 = xfrm.UserTemplate(family, 0xdead, 0, None)
     tmpl2 = xfrm.UserTemplate(family, 0xbeef, 0, None)
