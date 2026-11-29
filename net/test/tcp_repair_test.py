@@ -197,7 +197,7 @@ class TcpRepairTest(multinetwork_base.MultiNetworkBaseTest):
     return sequence
 
   # Test whether tcp repair socket can be poll()'ed correctly
-  # in mutiple threads at the same time.
+  # in multiple threads at the same time.
   def testMultiThreadedPoll(self):
     for version in [4, 5, 6]:
       self.PollWhenShutdownTest(version)
