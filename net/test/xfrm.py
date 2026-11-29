@@ -477,7 +477,7 @@ class Xfrm(netlink.NetlinkSocket):
       # 3. Make this function somehow automatically detect what to do for
       #    all types of XFRM attributes today and in the future. This may be
       #    feasible because all XFRM attributes today occupy the same number
-      #    space, but what about nested attributes? It is unlikley feasible via
+      #    space, but what about nested attributes? It is unlikely feasible via
       #    things like "if isinstance(attr_msg, str): ...", because that would
       #    not be able to determine the right size or byte order for non-struct
       #    types such as int.

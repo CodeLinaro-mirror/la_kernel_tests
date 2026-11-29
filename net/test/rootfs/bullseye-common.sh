@@ -81,7 +81,7 @@ install_and_cleanup_iptables() {
     # exclude any compat, header or symbol packages
     packages=$(find -maxdepth 1 -name '*.deb' | colrm 1 2 | cut -d'_' -f1 |
                grep -ve '-compat$\|-dbg$\|-dbgsym$\|-dev$' | xargs)
-    # Install the patched iptables packages, and 'hold' then so
+    # Install the patched iptables packages, and 'hold' them so
     # "apt-get dist-upgrade" doesn't replace them
     apt-get install --allow-downgrades -y -f \
       $(for package in $packages; do echo ./${package}_*.deb; done | xargs)
