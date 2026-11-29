@@ -109,7 +109,7 @@ inline uint64_t ptr_to_u64(const void * const x) {
     return (uint64_t)(uintptr_t)x;
 }
 
-// Note: bpf_attr is a union which might have a much larger size then the anonymous struct portion
+// Note: bpf_attr is a union which might have a much larger size than the anonymous struct portion
 // of it that we are using.  The kernel's bpf() system call will perform a strict check to ensure
 // all unused portions are zero.  It will fail with E2BIG if we don't fully zero bpf_attr.
 inline int bpf(enum bpf_cmd cmd, const bpf_attr& attr) {
