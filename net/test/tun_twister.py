@@ -43,7 +43,7 @@ class TunTwister(object):
   raised by your validator function will be re-raised on the main thread to fail
   your tests.
 
-  NOTE: Exceptions raised by a validator function will supercede exceptions
+  NOTE: Exceptions raised by a validator function will supersede exceptions
   raised in the context.
 
   EXAMPLE:

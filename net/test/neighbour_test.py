@@ -50,13 +50,13 @@ class NeighbourTest(multinetwork_base.MultiNetworkBaseTest):
 
   # Unfortunately, this must be above the delay timer or the kernel ND code will
   # not behave correctly (e.g., go straight from REACHABLE into DELAY). This is
-  # is fuzzed by the kernel from 0.5x to 1.5x of its value, so we need a value
+  # fuzzed by the kernel from 0.5x to 1.5x of its value, so we need a value
   # that's 2x the delay timer.
   BASE_REACHABLE_TIME_MS = 2 * DELAY_TIME_MS
   MAX_REACHABLE_TIME_MS = 1.5 * BASE_REACHABLE_TIME_MS
 
   # Kernel default unicast solicit is 3, but it need be changed larger
-  # when test recofiguration during probing
+  # when test reconfiguration during probing
   UCAST_SOLICIT_DEFAULT = 3
   UCAST_SOLICIT_LARGE = 10
 
@@ -358,7 +358,7 @@ class NeighbourTest(multinetwork_base.MultiNetworkBaseTest):
     self.SendDnsRequest(ip_addr).close()
     self.assertNeighbourState(NUD_DELAY, router)
 
-    # Probing 4 times but no reponse
+    # Probing 4 times but no response
     self.SleepMs(self.DELAY_TIME_MS * 1.1)
     self.ExpectNeighbourNotification(router, NUD_PROBE)
     self.assertNeighbourState(NUD_PROBE, router)
