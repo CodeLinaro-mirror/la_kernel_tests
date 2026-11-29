@@ -137,7 +137,7 @@ def SocketUDPLoopBack(packet_count, version, prog_fd):
 # key from BPF_REG_0 and use it to look up the bpf map, if the element does not
 # exist in the map yet, the program will update the map with a new <key, 1>
 # pair. Otherwise it will jump to next code block to handle it.
-# REG0: regiter storing return value from helper function and the final return
+# REG0: register storing return value from helper function and the final return
 # value of eBPF program.
 # REG1 - REG5: temporary register used for storing values and load parameters
 # into eBPF helper function. After calling helper function, the value for these
