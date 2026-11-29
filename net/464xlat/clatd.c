@@ -827,7 +827,7 @@ int clat_egress(struct __sk_buff* skb) {
     data = (void*)(long)skb->data;
     data_end = (void*)(long)skb->data_end;
 
-    // not clear this is checking the right thing, this should probably be checking the rawip/ether of the interface we're attached too
+    // not clear this is checking the right thing, this should probably be checking the rawip/ether of the interface we're attached to
     // and or adding a header, etc   (also note oifIsEthernet is always true with current install script)
     if (v->oifIsEthernet) {
         // I cannot think of any valid way for this error condition to trigger, however I do

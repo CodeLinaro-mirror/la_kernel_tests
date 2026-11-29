@@ -304,7 +304,7 @@ class IPRoute(netlink.NetlinkSocket):
           is an integer, but for a RTM_NEWRULE command, attribute type 3 is the
           incoming interface name and is a string.
       family: The address family. Used to convert IP addresses into strings.
-      nla_type: An integer, then netlink attribute type.
+      nla_type: An integer, the netlink attribute type.
       nla_data: A byte string, the netlink attribute data.
       nested: A list, outermost first, of each of the attributes the NLAttrs are
               nested inside. Empty for non-nested attributes.

@@ -29,7 +29,7 @@ import tcp_test
 # pylint: disable=bad-whitespace
 
 # //include/linux/fs.h
-MNT_FORCE       = 1         # Attempt to forcibily umount
+MNT_FORCE       = 1         # Attempt to forcibly umount
 MNT_DETACH      = 2         # Just detach from the tree
 MNT_EXPIRE      = 4         # Mark for expiry
 UMOUNT_NOFOLLOW = 8         # Don't follow symlink on umount
