@@ -384,7 +384,7 @@ class SockDiag(netlink.NetlinkSocket):
     req = self.DiagReqFromSocket(s)
     # The kernel doesn't use idiag_src and idiag_dst when dumping sockets, it
     # only uses them when targeting a specific socket with a cookie. Check the
-    # the inode number to ensure we don't mistakenly match another socket on
+    # inode number to ensure we don't mistakenly match another socket on
     # the same port but with a different IP address.
     inode = os.fstat(s.fileno()).st_ino
     results = self.Dump(req, b"")
