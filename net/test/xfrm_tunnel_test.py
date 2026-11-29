@@ -181,7 +181,7 @@ class XfrmTunnelTest(xfrm_base.XfrmLazyTest):
       self.SetDefaultNetwork(u_netid)
 
     try:
-      # Create input/ouput SPs, SAs and sockets to simulate a more realistic
+      # Create input/output SPs, SAs and sockets to simulate a more realistic
       # environment.
       self.xfrm.CreateTunnel(
           xfrm.XFRM_POLICY_IN, xfrm.SrcDstSelector(remote_inner, local_inner),
