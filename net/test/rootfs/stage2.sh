@@ -47,7 +47,7 @@ fi
 
 # systemd will attempt to re-create this symlink if it does not exist,
 # which fails if it is booting from a read-only root filesystem (which
-# is normally the case). The syslink must be relative, not absolute,
+# is normally the case). The symlink must be relative, not absolute,
 # and it must point to /proc/self/mounts, not /proc/mounts.
 ln -sf ../proc/self/mounts /etc/mtab
 
