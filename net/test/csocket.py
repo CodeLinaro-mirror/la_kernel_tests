@@ -302,7 +302,7 @@ def Recvmsg(s, buflen, controllen, flags, addrlen=len(SockaddrStorage)):
     controllen: An integer, the maximum size of the cmsg buffer.
 
   Returns:
-    A tuple of received bytes, socket address tuple, and cmg list.
+    A tuple of received bytes, socket address tuple, and cmsg list.
 
   Raises:
     socket.error: If recvmsg fails.

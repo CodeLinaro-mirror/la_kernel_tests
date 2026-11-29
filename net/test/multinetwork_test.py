@@ -503,7 +503,7 @@ class TCPAcceptTest(multinetwork_base.InboundMarkingTest):
 
     Args:
       version: An integer, 4 or 6.
-      modes: A list of modes to excercise.
+      modes: A list of modes to exercise.
     """
     has_syncookies = os.path.isfile(SYNCOOKIES_SYSCTL)
     if has_syncookies:
@@ -1078,7 +1078,7 @@ class RATest(multinetwork_base.MultiNetworkBaseTest):
     opt = self.MakePref64Option("64:ff9b::", 300)
     self.SendRA(netid, options=(opt.Pack(),))
 
-    # Check that we get an an RTM_NEWNDUSEROPT message on the socket with the
+    # Check that we get an RTM_NEWNDUSEROPT message on the socket with the
     # expected option.
     csocket.SetSocketTimeout(s.sock, 100)
 
@@ -1411,7 +1411,7 @@ class UidRoutingTest(multinetwork_base.MultiNetworkBaseTest):
     finally:
       self.iproute.FwmarkRule(version, False, 300, fwmask, 301, priority + 1)
 
-    # Test that EEXIST worksfor UID range rules too.
+    # Test that EEXIST works for UID range rules too.
     ranges = [(100, 101), (100, 102), (99, 101), (1234, 5678)]
     dup = ranges[0]
     try:

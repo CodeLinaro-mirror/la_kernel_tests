@@ -39,7 +39,7 @@ CTRL_ATTR_MAXATTR = 5
 CTRL_ATTR_OPS = 6
 CTRL_ATTR_MCAST_GROUPS = 7
 
-# Attributes netsted inside CTRL_ATTR_OPS.
+# Attributes nested inside CTRL_ATTR_OPS.
 CTRL_ATTR_OP_ID = 1
 CTRL_ATTR_OP_FLAGS = 2
 
