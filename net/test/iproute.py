@@ -303,7 +303,8 @@ class IPRoute(netlink.NetlinkSocket):
           RTM_NEWROUTE command, attribute type 3 is the incoming interface and
           is an integer, but for a RTM_NEWRULE command, attribute type 3 is the
           incoming interface name and is a string.
-      family: The address family. Used to convert IP addresses into strings.
+      msg: The cstruct message being decoded (provides msg.family to convert IP
+           addresses into strings).
       nla_type: An integer, the netlink attribute type.
       nla_data: A byte string, the netlink attribute data.
       nested: A list, outermost first, of each of the attributes the NLAttrs are
@@ -521,7 +522,7 @@ class IPRoute(netlink.NetlinkSocket):
 
   def DumpRules(self, version):
     """Returns the IP rules for the specified IP version."""
-    # Create a struct rtmsg specifying the table and the given match attributes.
+    # Create a struct rtmsg specifying the address family.
     family = self._AddressFamily(version)
     rtmsg = RTMsg((family, 0, 0, 0, 0, 0, 0, 0, 0))
     return self._Dump(RTM_GETRULE, rtmsg, RTMsg)

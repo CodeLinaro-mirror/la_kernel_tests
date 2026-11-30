@@ -335,7 +335,7 @@ class SockDiag(netlink.NetlinkSocket):
 
   @staticmethod
   def GetDestinationAddress(diag_msg):
-    """Fetches the source address from an InetDiagMsg."""
+    """Fetches the destination address from an InetDiagMsg."""
     return SockDiag.GetRawAddress(diag_msg.family, diag_msg.id.dst)
 
   @staticmethod
