@@ -42,7 +42,7 @@ EOF
   apt-get update
 }
 
-# $1 - Output file for currently installed packages
+# Print currently installed packages to stdout
 get_installed_packages() {
   LANG=C dpkg --get-selections | sort
 }
