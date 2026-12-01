@@ -55,7 +55,7 @@ class TunTwister(object):
         self.assertEqual(8080, packet.getlayer(scapy.UDP).sport)
         self.assertEqual(8080, packet.getlayer(scapy.UDP).dport)
 
-      with TunTwister(tun_fd=my_tun, validator=ValidatePortNumber):
+      with TunTwister(fd=my_tun, validator=ValidatePortNumber):
         sock = socket(AF_INET, SOCK_DGRAM, 0)
         sock.bind(("0.0.0.0", 8080))
         sock.settimeout(1.0)
