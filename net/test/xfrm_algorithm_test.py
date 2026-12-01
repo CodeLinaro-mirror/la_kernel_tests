@@ -318,7 +318,7 @@ class XfrmAlgorithmTest(xfrm_base.XfrmLazyTest):
     sock_right.setsockopt(SOL_SOCKET, SO_REUSEADDR, 1)
     self.SelectInterface(sock_right, netid, "mark")
 
-    # For UDP, set SO_LINGER to 0, to prevent TCP sockets from hanging around
+    # For TCP, set SO_LINGER to 0, to prevent TCP sockets from hanging around
     # in a TIME_WAIT state.
     if proto == SOCK_STREAM:
       net_test.DisableFinWait(sock_left)
