@@ -289,15 +289,16 @@ def UserPolicy(direction, selector):
 
 
 def UserTemplate(family, spi, reqid, tun_addrs):
-  """Create an ESP policy and template.
+  """Create an ESP template.
 
   Args:
+    family: Address family (AF_INET or AF_INET6)
     spi: 32-bit SPI in host byte order
     reqid: 32-bit ID matched against SAs
     tun_addrs: A tuple of (local, remote) addresses for tunnel mode, or None
       to request a transport mode SA.
 
-  Return: a tuple of XfrmUserpolicyInfo, XfrmUserTmpl
+  Return: an XfrmUserTmpl cstruct.
   """
   # For transport mode, set template source and destination are empty.
   # For tunnel mode, explicitly specify source and destination addresses.
