@@ -479,7 +479,7 @@ except ValueError:
   HAVE_IPV6 = False
 
 class RunAsUidGid(object):
-  """Context guard to run a code block as a given UID."""
+  """Context guard to run a code block as a given UID and GID."""
 
   def __init__(self, uid, gid):
     self.uid = uid
@@ -503,7 +503,7 @@ class RunAsUidGid(object):
       os.setgid(self.saved_gid)
 
 class RunAsUid(RunAsUidGid):
-  """Context guard to run a code block as a given GID and UID."""
+  """Context guard to run a code block as a given UID."""
 
   def __init__(self, uid):
     RunAsUidGid.__init__(self, uid, 0)
