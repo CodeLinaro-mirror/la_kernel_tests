@@ -626,10 +626,10 @@ int clat_egress(struct __sk_buff* skb) {
             case IPPROTO_UDP: {    // See above comment, but must also have UDP header...
                 if (data + ETH_HLEN + sizeof(*ip4) + sizeof(struct udphdr) > data_end) { bpf_printf("nat46 short2:%d", data_end - data); TC_DROP(UDP4_TOO_SHORT); };
                 struct udphdr* uh = (struct udphdr*)(ip4 + 1);
-                // If IPv4/UDP checksum is 0 then fallback to clatd so it can calculate the
-                // checksum.  Otherwise the network or more likely the NAT64 gateway might
-                // drop the packet because in most cases IPv6/UDP packets with a zero checksum
-                // are invalid. See RFC 6935.  TODO: calculate checksum via bpf_csum_diff() <-- how?!?
+                // If IPv4/UDP checksum is 0 then calculate the checksum via bpf_csum_diff()
+                // (or drop if fragmented).  Otherwise the network or more likely the NAT64
+                // gateway might drop the packet because in most cases IPv6/UDP packets with a
+                // zero checksum are invalid. See RFC 6935.
                 //
                 // How do we know we don't have csum offload with partial checksum zero?
                 // IMHO partial checksum should never be 0 (sum includes udp proto '17', thus
@@ -837,7 +837,7 @@ int clat_egress(struct __sk_buff* skb) {
         //if (((struct ethhdr*)data)->h_proto == htons(ETH_P_IP))
         ((struct ethhdr*)data)->h_proto = htons(ETH_P_IPV6);
 
-        // Copy over the new ipv6 header without an ethernet header.
+        // Copy over the new ipv6 header.
         *(struct ipv6hdr*)(data + ETH_HLEN) = ip6;
 
         if (is_fragment) {
