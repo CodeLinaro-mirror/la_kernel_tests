@@ -684,7 +684,7 @@ class XfrmTunnelBase(xfrm_base.XfrmBaseTest):
       self.assertReceivedPacket(tunnel, tunnel.in_sa)
     finally:
       read_sock.close()
-      # Swap the interface addresses to pretend we are the remote
+      # Swap the interface addresses back to restore the local address
       self._SwapInterfaceAddress(
           tunnel.iface, new_addr=local_inner, old_addr=remote_inner)
 
