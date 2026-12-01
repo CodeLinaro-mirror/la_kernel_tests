@@ -69,7 +69,7 @@ class ForceSocketBufferOptionTest(net_test.NetworkTest):
     # Check that the force option sets at least the minimum value instead
     # of a negative value on integer overflow. Because the kernel multiplies
     # passed-in values by 2, pick a value that becomes a small negative number
-    # if treated as unsigned.
+    # if treated as signed.
     bogusval = 2 ** 31 - val
     s.setsockopt(SOL_SOCKET, force_option, bogusval)
     self.assertLessEqual(minbuf, s.getsockopt(SOL_SOCKET, option))

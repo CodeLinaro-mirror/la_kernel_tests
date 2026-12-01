@@ -772,7 +772,7 @@ class XfrmOutputMarkTest(xfrm_base.XfrmLazyTest):
     Opens a UDP socket and binds it to a random netid, then sets up tunnel mode
     SAs with an output_mark of mark and sets a socket policy to use the SA.
     Then checks that sending on those SAs sends a packet on expected_netid,
-    or, if expected_netid is zero, checks that sending returns ENETUNREACH.
+    or, if expected_netid is None, checks that sending returns ENETUNREACH.
 
     Args:
       version: 4 or 6.
