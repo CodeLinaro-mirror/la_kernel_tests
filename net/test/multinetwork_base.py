@@ -95,7 +95,7 @@ class MultiNetworkBaseTest(net_test.NetworkTest):
   rules and routes, and supports IPv4 and IPv6.
 
   Tests wishing to use this environment should inherit from this class and
-  ensure that any setupClass, tearDownClass, setUp, and tearDown methods they
+  ensure that any setUpClass, tearDownClass, setUp, and tearDown methods they
   implement also call the superclass versions.
   """
 
@@ -564,7 +564,7 @@ class MultiNetworkBaseTest(net_test.NetworkTest):
 
     Args:
       netid: The netid from which to read packets
-      include_multicast: A boolean, whether to remove multicast packets
+      include_multicast: A boolean, whether to include multicast packets
         (default=False)
       max_retries: The maximum number of 10ms retries when no packets are
         initially queued (default=1)
