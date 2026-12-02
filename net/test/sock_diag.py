@@ -324,7 +324,7 @@ class SockDiag(netlink.NetlinkSocket):
 
   @staticmethod
   def GetRawAddress(family, addr):
-    """Fetches the source address from an InetDiagMsg."""
+    """Converts a raw binary IP address to a string."""
     addrlen = {AF_INET:4, AF_INET6: 16}[family]
     return inet_ntop(family, addr[:addrlen])
 
