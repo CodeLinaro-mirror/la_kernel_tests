@@ -90,7 +90,7 @@ class MultiNetworkBaseTest(net_test.NetworkTest):
   """Base class for all multinetwork tests.
 
   This class does not contain any test code, but contains code to set up and
-  tear a multi-network environment using multiple tun interfaces. The
+  tear down a multi-network environment using multiple tun interfaces. The
   environment is designed to be similar to a real Android device in terms of
   rules and routes, and supports IPv4 and IPv6.
 
@@ -687,7 +687,7 @@ class MultiNetworkBaseTest(net_test.NetworkTest):
       actualtcp.chksum = None
 
     # Serialize the packet so that expected packet fields that are only set when
-    # a packet is serialized e.g., the checksum) are filled in.
+    # a packet is serialized (e.g., the checksum) are filled in.
     expected_real = expected.__class__(bytes(expected))
     actual_real = actual.__class__(bytes(actual))
     # repr() can be expensive. Call it only if the test is going to fail and we
