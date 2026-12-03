@@ -526,8 +526,8 @@ class XfrmTunnelBase(xfrm_base.XfrmBaseTest):
       # arriving on the underlying network; there are two possible behaviors
       # when that occurred: either only the RA packet is read, and when it
       # is echoed back to the tunnel, it causes the test to fail by not
-      # receiving # the UDP_PAYLOAD; or, two packets may arrive on the
-      # underlying # network which fails the assertion that only one ESP packet
+      # receiving the UDP_PAYLOAD; or, two packets may arrive on the
+      # underlying network which fails the assertion that only one ESP packet
       # is received.
       cls.SetSysctl(
           "/proc/sys/net/ipv6/conf/%s/router_solicitations" % tunnel.iface, 0)
@@ -637,7 +637,7 @@ class XfrmTunnelBase(xfrm_base.XfrmBaseTest):
                              remote_inner):
     """Test both input and output paths over an encrypted IPsec interface.
 
-    This tests specifically makes sure that the both encryption and decryption
+    This test specifically makes sure that both encryption and decryption
     work together, as opposed to the _CheckTunnel(Input|Output) where the
     input and output paths are tested separately, and using null encryption.
     """
@@ -743,7 +743,7 @@ class XfrmTunnelBase(xfrm_base.XfrmBaseTest):
     # As such, this is required to ensure that encrypted packets (which we
     # currently have no way to easily modify) are not considered replay
     # attacks by the inbound SA.  (eg: received 3 packets, seq_num_in = 3,
-    # sent only 1, # seq_num_out = 1, inbound SA would consider this a replay
+    # sent only 1, seq_num_out = 1, inbound SA would consider this a replay
     # attack)
     tunnel.TeardownXfrm()
     tunnel.SetupXfrm(use_null_crypt, encap_port)
