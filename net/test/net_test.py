@@ -147,7 +147,7 @@ IS_KERNEL64 = TRUE_ARCH.endswith("64")
 #
 # Normally you'd also want to run on GKI kernels, but older release branches
 # are no longer maintained, so they also need to be excluded.
-# Proper GKI testing will happen on at the tip of the appropriate ACK/GKI branch.
+# Proper GKI testing will happen at the tip of the appropriate ACK/GKI branch.
 def NonGXI(major, minor):
   """Checks the kernel version is >= major.minor, and not GKI or GSI."""
 
