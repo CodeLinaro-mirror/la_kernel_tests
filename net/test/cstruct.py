@@ -102,20 +102,12 @@ class StructMetaclass(type):
     type.__init__(cls, namespace["_name"], unused_bases, namespace)
 
 
-def Struct(name, fmt, fieldnames, substructs={}):
+def Struct(name, fmt, fieldnames, substructs=None):
   """Function that returns struct classes."""
+  if substructs is None:
+    substructs = {}
 
-  # Hack to make struct classes use the StructMetaclass class on both python2 and
-  # python3. This is needed because in python2 the metaclass is assigned in the
-  # class definition, but in python3 it's passed into the constructor via
-  # keyword argument. Works by making all structs subclass CStructSuperclass,
-  # whose __new__ method uses StructMetaclass as its metaclass.
-  #
-  # A better option would be to use six.with_metaclass, but the existing python2
-  # VM image doesn't have the six module.
-  CStructSuperclass = type.__new__(StructMetaclass, 'unused', (), {})
-
-  class CStruct(CStructSuperclass):
+  class CStruct(metaclass=StructMetaclass):
     """Class representing a C-like structure."""
 
     # Name of the struct.
@@ -265,16 +257,17 @@ def Struct(name, fmt, fieldnames, substructs={}):
 
       def HasNonPrintableChar(s):
         for c in s:
-          # Iterating over bytes yields chars in python2 but ints in python3.
-          if isinstance(c, int): c = chr(c)
-          if c not in string.printable: return True
+          # Iterating over bytes yields ints.
+          if isinstance(c, int):
+            c = chr(c)
+          if c not in string.printable:
+            return True
         return False
 
       def FieldDesc(index, name, value):
-        if isinstance(value, bytes) or isinstance(value, str):
+        if isinstance(value, (bytes, str)):
           if index in self._asciiz:
-            # TODO: use "backslashreplace" when python 2 is no longer supported.
-            value = value.rstrip(b"\x00").decode(errors="ignore")
+            value = value.rstrip(b"\x00").decode(errors="backslashreplace")
           elif HasNonPrintableChar(value):
             value = binascii.hexlify(value).decode()
         return "%s=%s" % (name, str(value))
