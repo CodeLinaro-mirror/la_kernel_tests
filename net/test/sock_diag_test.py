@@ -227,13 +227,6 @@ class SockDiagTest(SockDiagBaseTest):
       for sock in socketpair:
         sock.close()
 
-  def assertItemsEqual(self, expected, actual):
-    try:
-      super(SockDiagTest, self).assertItemsEqual(expected, actual)
-    except AttributeError:
-      # This was renamed in python3 but has the same behaviour.
-      super(SockDiagTest, self).assertCountEqual(expected, actual)
-
   def testFindsAllMySocketsTcp(self):
     self.CheckFindsAllMySockets(SOCK_STREAM, IPPROTO_TCP)
 
@@ -272,7 +265,7 @@ class SockDiagTest(SockDiagBaseTest):
                                                         states=states)
     allsockets = self.sock_diag.DumpAllInetSockets(IPPROTO_TCP, NO_BYTECODE,
                                                    states=states)
-    self.assertItemsEqual(allsockets, filteredsockets)
+    self.assertCountEqual(allsockets, filteredsockets)
 
     # Pick a few sockets in hash table order, and check that the bytecode we
     # compiled selects them properly.
