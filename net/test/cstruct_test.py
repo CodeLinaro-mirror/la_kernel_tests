@@ -112,9 +112,9 @@ class CstructTest(unittest.TestCase):
     self.assertEqual(expected, str(t))
 
     embedded_non_ascii = b"hello\xc0visible123"
-    t = TestStruct((2, embedded_non_ascii, 12345, embeddednull, 33210))
+    t = TestStruct((2, embedded_non_ascii, 12345, embedded_non_ascii, 33210))
     expected = ("TestStruct(byte1=2, string2=68656c6c6fc076697369626c65313233,"
-                " int3=12345, ascii4=hello\x00visible123, word5=33210)")
+                " int3=12345, ascii4=hello\\xc0visible123, word5=33210)")
     self.assertEqual(expected, str(t))
 
   def testZeroInitialization(self):
