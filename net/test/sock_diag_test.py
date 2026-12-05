@@ -654,7 +654,7 @@ class SockDestroyTcpTest(tcp_test.TcpBaseTest, SockDiagBaseTest):
 
       # Older kernels don't support closing FIN_WAIT1 sockets.
       # Check that no RST is sent and that the socket is still in FIN_WAIT1, and
-      # advances to FIN_WAIT2 if the FIN is ACked.
+      # advances to FIN_WAIT2 if the FIN is ACKed.
       msg = "%s: " % msg
       self.ExpectNoPacketsOn(self.netid, msg)
       self.assertEqual(tcp_test.TCP_FIN_WAIT1, diag_msg.state)
