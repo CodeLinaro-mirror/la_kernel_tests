@@ -398,7 +398,7 @@ lz4 -lcd "${raw_initrd}" | sudo cpio -idumv
 sudo rm -rf usr/lib/modules
 sudo mkdir -p usr/lib/modules
 
-# Debian symlinks /usr/lib to /lib, but we'd prefer the other way around
+# Debian symlinks /lib to /usr/lib, but we'd prefer the other way around
 # so that it more closely matches what happens in Android initramfs images.
 # This enables 'cat ramdiskA.img ramdiskB.img >ramdiskC.img' to "just work".
 sudo rm -f lib
