@@ -36,6 +36,7 @@ binary (`adb`, `fastboot`, `pontis`, `acloud`, `repo`) is replaced by a stub.
 | `common_lib_test.sh` | shunit2 suite for `common_lib.sh` |
 | `device_util_test.sh` | Pontis resolution, transport probing, `device_util::init` |
 | `launch_cvd_test.sh` | `ACLOUD_BOOT_TIMEOUT_SECS`, `--report-file` |
+| `run_test_only_test.sh` | TradeFed invocation and environment variable placement |
 | `run_with_timeout_test.sh` | exit codes, process-group kill, terminal job control |
 | `wait_for_condition_test.sh` | `duration_to_seconds`, `wait_for_condition`, init wait budget |
 | `lib/test_common.sh` | shared `check` / `check_range` / skip helpers |
