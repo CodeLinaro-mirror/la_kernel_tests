@@ -1,8 +1,8 @@
 # Shell tests for `kernel/tests/tools`
 
 Tests for the scripts that live one directory up: `common_lib.sh`,
-`lib/device_util.sh`, `launch_cvd.sh` and the device-detection helpers in
-`flash_device.sh`.
+`lib/device_util.sh`, `launch_cvd.sh`, `run_test_only.sh` and the
+device-detection helpers in `flash_device.sh`.
 
 Tests for `mixed_build_test_runner.sh` itself live in
 [`../mixed_build_test_runner/tests/`](../mixed_build_test_runner/tests/).
@@ -44,8 +44,9 @@ binary (`adb`, `fastboot`, `pontis`, `acloud`, `repo`) is replaced by a stub.
 
 ## Two frameworks, on purpose (for now)
 
-`common_lib_test.sh` uses **shunit2** (`external/shflags/lib/shunit2`), which is
-the framework this repository already had.
+`common_lib_test.sh` and `run_test_only_test.sh` use **shunit2**
+(`external/shflags/lib/shunit2`), which is the framework this repository
+already had.
 
 Everything else uses the lightweight harness in `lib/test_common.sh`. Those
 suites grew out of debugging sessions and were adopted as regression tests

@@ -95,7 +95,7 @@ _assert_tradefed_invocation() {
     local expected_arg1="$3"
     local expected_arg2="$4"
 
-    assertTrue "${label}: tradefed argv should be recorded" "[[ -f '${RECORD_DIR}/argv' ]]"
+    assertTrue "${label}: tradefed argv should be recorded" "[[ -f '${RECORD_DIR}/argv' ]]" || return
     assertEquals "${label}: IGNORE_JAVA_VERSION_ERROR must be set in env" \
         "y" "$(cat "${RECORD_DIR}/ignore_java_env")"
     if [[ -n "${expected_java_home}" ]]; then
@@ -117,7 +117,7 @@ test_platform_prebuilt_tradefed_env_var_placement() {
     local output
     output=$(
         cd "${MOCK_REPO}" &&
-        unset ANDROID_HOST_OUT &&
+        unset ANDROID_HOST_OUT IGNORE_JAVA_VERSION_ERROR JAVA_HOME &&
         PATH="${MOCK_BIN}:${ORIGINAL_PATH}" \
         FAKE_REPO_LIST="build/make : platform/build" \
         RECORD_DIR="${RECORD_DIR}" \
@@ -139,7 +139,7 @@ test_explicit_tradefed_in_platform_tree_env_var_placement() {
     local output
     output=$(
         cd "${MOCK_REPO}" &&
-        unset ANDROID_HOST_OUT &&
+        unset ANDROID_HOST_OUT IGNORE_JAVA_VERSION_ERROR JAVA_HOME &&
         PATH="${MOCK_BIN}:${ORIGINAL_PATH}" \
         FAKE_REPO_LIST="build/make : platform/build" \
         RECORD_DIR="${RECORD_DIR}" \
@@ -161,7 +161,7 @@ test_explicit_tradefed_in_kernel_tree_env_var_placement() {
     local output
     output=$(
         cd "${MOCK_REPO}" &&
-        unset ANDROID_HOST_OUT &&
+        unset ANDROID_HOST_OUT IGNORE_JAVA_VERSION_ERROR JAVA_HOME &&
         PATH="${MOCK_BIN}:${ORIGINAL_PATH}" \
         FAKE_REPO_LIST="kernel/common : kernel/common" \
         RECORD_DIR="${RECORD_DIR}" \
@@ -183,7 +183,7 @@ test_xts_tradefed_env_var_placement() {
     local output
     output=$(
         cd "${MOCK_REPO}" &&
-        unset ANDROID_HOST_OUT &&
+        unset ANDROID_HOST_OUT IGNORE_JAVA_VERSION_ERROR JAVA_HOME &&
         PATH="${MOCK_BIN}:${ORIGINAL_PATH}" \
         FAKE_REPO_LIST="build/make : platform/build" \
         RECORD_DIR="${RECORD_DIR}" \
