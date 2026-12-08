@@ -38,15 +38,20 @@ binary (`adb`, `fastboot`, `pontis`, `acloud`, `repo`) is replaced by a stub.
 | `launch_cvd_test.sh` | `ACLOUD_BOOT_TIMEOUT_SECS`, `--report-file` |
 | `run_test_only_test.sh` | TradeFed invocation and environment variable placement |
 | `run_with_timeout_test.sh` | exit codes, process-group kill, terminal job control |
+| `run_with_timeout_signals_test.sh` | shunit2 suite: Ctrl+C, Ctrl+\\, Ctrl+Z, SIGTERM and a closed terminal while a command runs under `run_with_timeout` |
 | `wait_for_condition_test.sh` | `duration_to_seconds`, `wait_for_condition`, init wait budget |
 | `lib/test_common.sh` | shared `check` / `check_range` / skip helpers |
 | `fixtures/` | stub binaries and the sandbox builder |
+| `fixtures/pty_driver.py` | presses keys on a real pseudo-terminal; see below |
+| `fixtures/pty_helpers.sh` | process checks for the suites that press keys |
 
 ## Two frameworks, on purpose (for now)
 
-`common_lib_test.sh` and `run_test_only_test.sh` use **shunit2**
+`common_lib_test.sh`, `run_test_only_test.sh` and
+`run_with_timeout_signals_test.sh` use **shunit2**
 (`external/shflags/lib/shunit2`), which is the framework this repository
-already had.
+already had. The last one is the shunit2 half of the `run_with_timeout` tests;
+`run_with_timeout_test.sh` holds the older half.
 
 Everything else uses the lightweight harness in `lib/test_common.sh`. Those
 suites grew out of debugging sessions and were adopted as regression tests
@@ -66,6 +71,43 @@ as-is; porting them to shunit2 is tracked as follow-up work in
   goes behind `slow_enabled`, so `SKIP_SLOW=1` stays useful.
 * Fixtures use obviously fake identifiers (serials, hostnames, ports). Never
   paste a real device serial into a test, even though nothing talks to it.
+
+## Tests that press keys
+
+`run_with_timeout_signals_test.sh`, and `signal_handling_test.sh` among the
+runner's tests, press Ctrl+C, Ctrl+Z and Ctrl+\\ through
+`fixtures/pty_driver.py`. It runs an interactive bash on a real
+pseudo-terminal and plays a list of steps against it:
+
+```bash
+python3 tests/fixtures/pty_driver.py --transcript /tmp/seen.txt \
+    'line:sleep 100' 'sleep:0.5' 'key:ctrl-c' 'expect:PROMPT> '
+```
+
+`--help` lists the steps. Sending the signal with `kill` is not a substitute.
+A terminal delivers a key to every process in the foreground at once, and
+"Stopped", `fg` and `kill %%` exist on a terminal only.
+
+One case of a shunit2 suite can be run by name. When it fails because the
+steps did not play out, the message carries the end of what the terminal
+showed:
+
+```bash
+bash tests/run_with_timeout_signals_test.sh -- test_second_ctrl_c_kills_at_once
+```
+
+Keep timing out of such a test wherever possible. Wait for a line of output or
+for a file (`expect:`, `file@`) rather than for a number of seconds, and use
+the variables that exist for it (`CLEANUP_GUARD_MS`, `RWT_REPEAT_MS`,
+`TIMEOUT_KILL_GRACE`) to make an outcome certain instead of likely.
+
+When its steps are done, the driver kills whatever is still running on its
+terminal. A test that asks "did the command leave anything behind?" must
+therefore ask the driver, with `--left-running FILE`: a look at the process
+afterwards finds it gone whether the command stopped it or not. Both suites do
+this for every case, in their `play` and `drive` helpers. Only a process that
+moved to a session of its own is out of the driver's reach and can be checked
+afterwards.
 
 ## Writing a new suite
 

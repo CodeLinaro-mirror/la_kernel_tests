@@ -27,7 +27,7 @@ this directory**, so run both test directories.
 
 ```bash
 cd kernel/tests/tools
-make test-all        # both directories, ~3 minutes
+make test-all        # both directories, ~5 minutes
 ```
 
 While iterating, `make test-fast` skips the cases that wait for real timeouts.
@@ -68,6 +68,33 @@ make lint typecheck test-py
 * **A failing `grep` must not end a job.** The runner keeps going and reports
   per-job status; an unguarded pipeline once aborted the whole matrix and
   leaked a cloud instance.
+* **Every reaction to a key is printed.** What the key did, and what the user
+  can do next. Nothing may assume that the user knows how the runner works.
+  Such messages go through `interrupt_note`, which also keeps them in
+  `interrupt.log`, and `tests/signal_handling_test.sh` reads them.
+* **Do not start a command with a plain `timeout ... &`**, and leave the
+  `trap - INT QUIT` in `run_with_timeout` alone. A command started with `&`
+  ignores Ctrl+C. See `../tests/run_with_timeout_signals_test.sh`.
+* **No long `run_with_timeout` call inside a pipeline or `$( )`** where the
+  runner has to react to a key. The signal is then handled in that subshell,
+  and the runner's own handler waits for the whole pipeline. This is why the
+  test stage writes through a named pipe instead of `| tee`.
+* **Keep the device deletion and the update of the state file behind
+  `run_shielded`.** A terminal sends Ctrl+C to every process in the
+  foreground, so a key the runner decides to ignore would still kill the
+  helpers that work out which device to delete, and the `sed` that takes a
+  job's old result out of the state file.
+* **Open a named pipe inside the subshell that reads it, after `trap ''`.**
+  In `( trap '' ...; exec tee ) < pipe &` the pipe is opened before the trap
+  runs, and opening it waits for the writer. A SIGTERM or SIGHUP in that time
+  ends the reader, and the writer then waits for ever.
+* **What `on_stage_signal` prints goes to stderr.** It also runs inside
+  `$( )`, where stdout is the value a helper hands back.
+* **Never trap Ctrl+Z (SIGTSTP) in the runner's own shell.** With a stopped
+  child in the foreground the trap never runs and the terminal is stuck.
+* **A variable a signal handler reads needs a value before the traps are
+  set.** Under `set -u` an unset one ends the script inside the handler, with
+  a shell error where the cleanup should have been.
 
 ## Keeping `HANDOFF.md` current
 

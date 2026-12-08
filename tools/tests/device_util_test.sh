@@ -399,4 +399,31 @@ check "the fastboot serial is resolved" \
     "tcp:127.0.0.1:41017" "$(device_util::get_fastboot_serial)"
 check_range "it completes promptly" 0 10 "$ELAPSED"
 
+section "adb_getprop"
+
+# adb_getprop asks through run_with_timeout, so that Ctrl+C stops the query.
+# What its callers rely on is unchanged: the value on stdout with whitespace
+# removed, nothing else on stdout, and status 0 whatever became of the query.
+reset_mocks
+export MOCK_PROP_localhost_41017=$'  some value\r'
+out=$(adb_getprop "localhost:41017" "ro.anything" 2> /dev/null)
+check "an answered query returns 0" "0" "$?"
+check "the value arrives with whitespace removed" "somevalue" "$out"
+
+out=$(adb_getprop "localhost:59999" "ro.anything" 2> /dev/null)
+check "a device that is not there still returns 0" "0" "$?"
+check "with an empty value" "" "$out"
+
+export MOCK_ADB_HANG=1
+START=$(date +%s)
+out=$(adb_getprop "localhost:41017" "ro.anything" "1s" 2> "$STUB_ROOT/getprop.err")
+RC=$?
+ELAPSED=$(( $(date +%s) - START ))
+unset MOCK_ADB_HANG
+check "a query that never answers still returns 0" "0" "$RC"
+check "with an empty value" "" "$out"
+check_range "it gives up at the deadline" 1 4 "$ELAPSED"
+check "and the warning names the deadline" "yes" \
+    "$(grep -q 'Timed out after 1s' "$STUB_ROOT/getprop.err" && echo yes || echo no)"
+
 finish_tests
