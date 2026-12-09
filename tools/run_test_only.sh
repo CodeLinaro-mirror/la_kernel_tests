@@ -55,6 +55,12 @@ function print_help() {
     echo "                        Requires RBE service access; See go/build-fast for details."
     echo "  -h, --help            Display this help message and exit"
     echo ""
+    echo "Environment:"
+    echo "  ATEST_HELPER          When the tests run through atest, this script sets"
+    echo "                        ATEST_HELPER so that host test jars stay off TradeFed's"
+    echo "                        classpath. Set it yourself, also to the empty value,"
+    echo "                        and this script leaves it alone."
+    echo ""
     echo "Examples:"
     echo "$0 -s 127.0.0.1:33847 -t selftests"
     echo "$0 -s 1C141FDEE003FH -t selftests:kselftest_binderfs_binderfs_test"
@@ -227,6 +233,66 @@ and WIFI password by -wp <wifi_password> or --wifi-password=<wifi_password> if y
     return 1
 }
 
+# True when atest is to be started with ATEST_HELPER set to the file $1
+# (lib/atest_helper_no_test_jars.sh). Says what was decided, and why.
+#
+# In a shell set up by 'envsetup.sh', atest puts every jar under
+# out/host/linux-x86/testcases/*/ on TradeFed's classpath for a test that does
+# not support its minimal build, such as LTP. Some of those jars make TradeFed
+# end at start-up with "No functional server found". The file keeps them off.
+# atest's launcher takes it through ATEST_HELPER, and a launcher without that
+# hook ignores the variable. So the answer is yes, unless the caller has set
+# ATEST_HELPER or the file cannot be used. Setting the variable to the empty
+# value counts as set: that is the way to get atest's own behaviour back.
+function should_set_atest_helper() {
+    local helper="$1"
+    local doc="kernel/tests/tools/mixed_build_test_runner/docs/troubleshooting.md, section 10"
+    local launcher=""
+    local problem=""
+
+    # "${ATEST_HELPER+set}" is empty only when the variable is not set at all.
+    if [[ -n "${ATEST_HELPER+set}" ]]; then
+        if [[ -n "${ATEST_HELPER}" ]]; then
+            log_info "ATEST_HELPER is already set by the caller (${ATEST_HELPER}). \
+Leaving it as it is."
+        else
+            log_warn "ATEST_HELPER is set to the empty value by the caller, so atest uses its \
+own helper and host test jars stay on TradeFed's classpath. If TradeFed ends with 'No functional \
+server found', start the run without ATEST_HELPER. See ${doc}."
+        fi
+        return 1
+    fi
+
+    # atest's launcher sources the file without quotes around its name.
+    if [[ ! -r "${helper}" ]]; then
+        problem="the file cannot be read"
+    else
+        case "${helper}" in
+            *[[:space:]]* | *'*'* | *'?'* | *'['*)
+                problem="its path has a space or one of * ? [ in it, which atest cannot handle"
+                ;;
+        esac
+    fi
+    if [[ -n "${problem}" ]]; then
+        log_warn "Cannot keep host test jars off TradeFed's classpath with ${helper}: \
+${problem}. If TradeFed ends with 'No functional server found', see ${doc}."
+        return 1
+    fi
+
+    log_info "Keeping host test jars off TradeFed's classpath: ATEST_HELPER=${helper}. \
+To run without this, start the run with 'ATEST_HELPER=' (the empty value)."
+    if [[ -n "${ATEST_HOST_JARS:-}" ]]; then
+        log_info "ATEST_HOST_JARS is set by the caller. atest takes TradeFed's classpath from it."
+    fi
+    # atest builds its launcher itself. Before its first run there is none to look at.
+    launcher=$(type -P atest_tradefed.sh 2> /dev/null) || launcher=""
+    if [[ -n "${launcher}" ]] && ! grep -q 'ATEST_HELPER' "${launcher}"; then
+        log_warn "${launcher} does not read ATEST_HELPER, so the setting has no effect with \
+this atest. If TradeFed ends with 'No functional server found', see ${doc}."
+    fi
+    return 0
+}
+
 function run_atest_in_platform_repo() {
     local product="$1"
     local build_type="$2"
@@ -234,11 +300,17 @@ function run_atest_in_platform_repo() {
 
     sync_platform_repo "${product}" "${build_type}" "${repo_root_path}"
 
+    # ATEST_HELPER goes in front of the command, so that the line logged below
+    # can be pasted to repeat the run.
+    local no_test_jars_helper="${SCRIPT_DIR}/lib/atest_helper_no_test_jars.sh"
     local atest_cli=""
-    if [[ "$USE_RBE" == false ]]; then
-        atest_cli+="USE_RBE=false RBE_ENABLED=false"
+    if should_set_atest_helper "${no_test_jars_helper}"; then
+        printf -v atest_cli 'ATEST_HELPER=%q ' "${no_test_jars_helper}"
     fi
-    atest_cli+=" atest ${TEST_NAMES[*]} -s $SERIAL_NUMBER"
+    if [[ "$USE_RBE" == false ]]; then
+        atest_cli+="USE_RBE=false RBE_ENABLED=false "
+    fi
+    atest_cli+="atest ${TEST_NAMES[*]} -s $SERIAL_NUMBER"
     atest_cli+=" ${TEST_ARGS[*]} --"
     if $GCOV; then
         atest_cli+="$TRADEFED_GCOV_OPTIONS"
