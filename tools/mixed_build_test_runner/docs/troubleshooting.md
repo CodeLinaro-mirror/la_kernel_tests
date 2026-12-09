@@ -15,6 +15,8 @@ belongs in the test that enforces the fix.
 | A cloud instance is still running after the matrix ended | [5](#5-a-cloud-instance-is-left-running) |
 | The matrix stops after the first job | [6](#6-the-whole-matrix-stops-after-one-job) |
 | Every job is listed as a runner crash although its tests passed | [7](#7-every-job-is-reported-as-a-crash-although-the-tests-passed) |
+| Ctrl+C gives the prompt back but the run carries on, or does nothing | [8](#8-ctrlc-gives-the-prompt-back-but-the-run-carries-on) |
+| TradeFed is still running after a job's tests timed out | [9](#9-tradefed-keeps-running-after-a-test-timeout) |
 
 ---
 
@@ -193,6 +195,69 @@ results really were lost.
 
 ---
 
+## 8. Ctrl+C gives the prompt back, but the run carries on
+
+**Symptom.** Ctrl+C during a launch or a test stage returns to the shell
+prompt, or seems to do nothing, while the output of the run keeps coming. The
+virtual device is not deleted. Ctrl+\ and Ctrl+Z have no effect either.
+
+**Cause.** Two things together.
+
+'timeout' puts the command in a process group of its own; section 1 explains
+why that has to stay. A terminal sends Ctrl+C, Ctrl+\ and Ctrl+Z to the
+foreground process group only, so the command never hears of them.
+
+The runner does receive the signal, but bash runs a trap only when the
+command it is waiting for has ended, and that command was deaf to the key.
+What did die at once were the helpers in the foreground. During a launch or a
+flash there are none, so the runner sat there until the step ended by itself,
+up to its full time limit. During the tests there is one, the 'tee' that
+copied the output. When it died the runner's trap ran and the runner exited
+on the spot, without a teardown, while TradeFed, in a session of its own,
+kept running.
+
+**How to confirm.** 'ps -o pid,pgid,tpgid,stat,cmd' on the processes of the
+stage shows a PGID that differs from TPGID: they are not in the foreground.
+
+**Now.** 'run_with_timeout' starts the command in the background and waits
+for it with 'wait', which a trap does interrupt. Its handlers pass the signal
+on to every process group the command started, also to the ones that moved to
+a session of their own, as TradeFed does when atest starts it. When the
+command has ended they hand the signal back to the caller. The runner's
+handler then deletes the device of the interrupted job, prints a summary and
+exits. What each key does is in the README, under "Stopping or pausing a
+run".
+
+**Guarded by** [tools/tests/run_with_timeout_signals_test.sh](../../tests/run_with_timeout_signals_test.sh)
+for the library and [tools/mixed_build_test_runner/tests/signal_handling_test.sh](../tests/signal_handling_test.sh)
+for the runner. Both press the keys on a real pseudo-terminal, because a
+signal sent with 'kill' reaches one process and a key reaches the whole
+foreground.
+
+---
+
+## 9. TradeFed keeps running after a test timeout
+
+**Symptom.** A job ends with "Tests timed out", and afterwards a TradeFed
+process from that job is still running on the workstation.
+
+**Cause.** At the deadline 'timeout' signals its own process group. atest
+starts TradeFed in a session of its own, which is outside that group, and
+passes on SIGINT only. The deadline sends SIGTERM, so atest dies and TradeFed
+never hears of it.
+
+**Not fixed yet.** After a signal, 'run_with_timeout' finds and kills such
+processes (section 8). After a deadline it does not. What has been dealt with
+is the part that used to make it worse: the leftover process keeps the test
+stage's output open, and the runner no longer waits for it.
+
+**Until then.** 'pgrep -af tradefed' finds it, and 'kill' ends it.
+
+**Guarded by** [tools/mixed_build_test_runner/tests/signal_handling_test.sh](../tests/signal_handling_test.sh),
+for the part that is fixed: the run carries on to the next job.
+
+---
+
 ## Things that look like fixes but are not
 
 **Raising acloud's --boot-timeout.** The help text does not mention it, but the
@@ -212,3 +277,27 @@ unchanged when it is unset.
 **'timeout --foreground'.** See section 1.
 
 **Hiding the agent from atest.** See section 7.
+
+**Starting the command with a plain 'timeout ... &'.** Waiting with 'wait' is
+what lets a trap run, so this looks like all that is needed. A command started
+with '&' from a script has SIGINT and SIGQUIT ignored, and so has everything
+it starts. It could then not be stopped by either. 'run_with_timeout' puts
+both back to the default before it starts 'timeout'.
+
+**Signalling only timeout's process group.** It reaches everything that
+stayed in that group. TradeFed does not stay: atest starts it in a session of
+its own. 'run_with_timeout' walks the process tree instead, and remembers
+what it saw, because a process whose parent has died can no longer be found
+from the top.
+
+**Deleting the device in the foreground after Ctrl+C.** People press Ctrl+C
+more than once, and the terminal sends every one of them to all foreground
+processes. Ignoring the key in the runner does not help the 'sed', 'jq' and
+'acloud' that are working out which device to delete: they die of it. The
+deletion therefore runs in a background subshell that ignores the signals,
+while the runner waits and decides what a key means.
+
+**Trapping Ctrl+Z in the runner itself.** A foreground child stopped by the
+same key keeps the runner waiting for it, so the trap never runs and the
+terminal is stuck. The only place that handles Ctrl+Z is 'run_with_timeout',
+where the command is in the background.

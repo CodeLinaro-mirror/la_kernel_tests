@@ -166,14 +166,78 @@ instances that were left running.
 
 > A launch that is killed by `launch_timeout` leaves the remote instance behind
 > for a moment. Killing the process cannot reach into the cloud, which is why
-> step 3 above exists. If you interrupt the runner with Ctrl-C the teardown does
-> not run at all, so check `acloud list` afterwards.
+> step 3 above exists. Stopping the runner with Ctrl+C goes through the same
+> teardown; see [Stopping or pausing a run](#stopping-or-pausing-a-run).
+
+---
+
+## Stopping or pausing a run
+
+A run can be stopped or paused from the keyboard at any time. Whatever you
+press, the runner prints what the key did and what you can do next, so the
+table is a summary and not something to remember.
+
+| Key | What happens |
+| :--- | :--- |
+| `Ctrl+C` | The step that is running (launching, flashing, testing) is stopped, together with everything it started. Whatever is still running 10 seconds later is killed; a second `Ctrl+C` kills it at once. Then the virtual device of the interrupted job is deleted, a summary is printed and the runner exits with status 130. |
+| `Ctrl+C` while that device is being deleted | Ignored for the first 2 seconds, so that an impatient second key press does not leave a cloud instance running. After that it skips the deletion: the runner prints how to find and delete the device by hand, and exits. |
+| `Ctrl+\` | Quits at once. Everything the run started on this machine is killed, nothing is cleaned up, and the exit status is 131. The runner still prints how to find a device it left behind. |
+| `Ctrl+Z` | Pauses. Everything the current step started on this machine is frozen, and `fg` continues it. Tests that are already running on the device are not paused, and the test time limit keeps counting. `kill %%` on the paused run works like `Ctrl+C`. |
+
+`kill <pid>` (SIGTERM) and closing the terminal (SIGHUP) are treated like
+`Ctrl+C`, with exit status 143 and 129. A closed terminal never skips the
+device deletion.
+
+What else to expect:
+
+* **The interrupted job gets no result.** It is not recorded as passed, failed
+  or aborted, and `--resume` runs it again. Jobs that finished before keep
+  their results. The summary prints the exact `--resume` command line.
+* **A job that had finished its tests keeps its result.** If the key arrives
+  while such a job is deleting its device or having its result written down,
+  that is left to finish first, and the run stops before the next job.
+* **The matrix report is not generated** for a run that was stopped. The
+  summary prints the command that generates it for the jobs that did finish.
+* **The upload atest does for the interrupted job is not finished.** atest
+  leaves a helper running that uploads results and logs after atest itself has
+  exited. That helper is stopped together with everything else the test step
+  started, so the page atest printed for that job (`Test Result uploaded to
+  ...`) only has what was uploaded up to then.
+* **`--keep-device` is honoured.** The device is left running and the summary
+  names it.
+* **A physical device that was being flashed may be left half flashed.** The
+  summary says so.
+* **Everything is also written to `<output-dir>/<RUN_ID>/interrupt.log`:** the
+  messages printed from the key press on, and what the device deletion that
+  followed printed. That is where to look when the terminal was closed, or
+  when the output was piped into a program such as `tee`, which dies of the
+  same `Ctrl+C`. In that case the messages go to the terminal directly as well.
+
+Limits worth knowing:
+
+* A signal sent to the runner's process alone (`kill <pid>`), unlike a key, is
+  acted on at once while a device is launched, flashed, tested or deleted. In
+  the short stretches between those steps it is acted on when the helper that
+  is running has ended; for `acloud list` that can take up to a minute.
+* `Ctrl+Z` between two steps stops the runner the way it stops any program,
+  without a message of its own. `fg` continues it.
+* `Ctrl+\` cannot keep the small helper programs that happen to be in the
+  foreground (`jq`, `sed`, `cp`) from dumping core. The steps themselves are
+  killed and do not.
+* A test stage that ends at its own time limit (`test_timeout`), as opposed to
+  by a key, can still leave TradeFed running. See
+  [docs/troubleshooting.md](docs/troubleshooting.md).
+* If the terminal is closed while a job that finished its tests is already
+  deleting its device, that deletion is left running, but `acloud` is then
+  printing to a terminal that is gone. Whether it still completes has not been
+  tested, so check `acloud list` when you are back. A deletion that starts
+  after the terminal was closed does not depend on the terminal.
 
 ---
 
 ## Resuming Interrupted Runs
 
-If your machine restarts or a job crashes midway (e.g., Cuttlefish fails to boot), you do not need to start over! The runner uses a `.run_state_<config>` file in the `out/` directory to track progress.
+If your machine restarts, a job crashes midway (e.g., Cuttlefish fails to boot) or you stopped the run with `Ctrl+C`, you do not need to start over! The runner uses a `.run_state_<config>` file in the `out/` directory to track progress.
 
 > **IMPORTANT**: `--resume` and `--resume-from` are **mutually exclusive**. Do not use them together.
 
