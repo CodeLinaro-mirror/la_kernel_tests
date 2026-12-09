@@ -1,8 +1,8 @@
 # Shell tests for `kernel/tests/tools`
 
 Tests for the scripts that live one directory up: `common_lib.sh`,
-`lib/device_util.sh`, `launch_cvd.sh`, `run_test_only.sh` and the
-device-detection helpers in `flash_device.sh`.
+`lib/device_util.sh`, `lib/atest_helper_no_test_jars.sh`, `launch_cvd.sh`,
+`run_test_only.sh` and the device-detection helpers in `flash_device.sh`.
 
 Tests for `mixed_build_test_runner.sh` itself live in
 [`../mixed_build_test_runner/tests/`](../mixed_build_test_runner/tests/).
@@ -27,16 +27,18 @@ bash tests/device_util_test.sh
 ```
 
 Nothing here touches a real device, a real build or the cloud. Every external
-binary (`adb`, `fastboot`, `pontis`, `acloud`, `repo`) is replaced by a stub.
+binary (`adb`, `fastboot`, `pontis`, `acloud`, `repo`, `atest`) is replaced by
+a stub.
 
 ## Layout
 
 | Path | Contents |
 | :--- | :--- |
 | `common_lib_test.sh` | shunit2 suite for `common_lib.sh` |
+| `atest_helper_test.sh` | shunit2 suite for `lib/atest_helper_no_test_jars.sh`, sourced the way atest sources it: by a stand-in for atest's TradeFed launcher |
 | `device_util_test.sh` | Pontis resolution, transport probing, `device_util::init` |
 | `launch_cvd_test.sh` | `ACLOUD_BOOT_TIMEOUT_SECS`, `--report-file` |
-| `run_test_only_test.sh` | TradeFed invocation and environment variable placement |
+| `run_test_only_test.sh` | TradeFed invocation and environment variable placement; what is handed to atest (`ATEST_HELPER`) |
 | `run_with_timeout_test.sh` | exit codes, process-group kill, terminal job control |
 | `run_with_timeout_signals_test.sh` | shunit2 suite: Ctrl+C, Ctrl+\\, Ctrl+Z, SIGTERM and a closed terminal while a command runs under `run_with_timeout` |
 | `wait_for_condition_test.sh` | `duration_to_seconds`, `wait_for_condition`, init wait budget |
@@ -47,7 +49,7 @@ binary (`adb`, `fastboot`, `pontis`, `acloud`, `repo`) is replaced by a stub.
 
 ## Two frameworks, on purpose (for now)
 
-`common_lib_test.sh`, `run_test_only_test.sh` and
+`common_lib_test.sh`, `run_test_only_test.sh`, `atest_helper_test.sh` and
 `run_with_timeout_signals_test.sh` use **shunit2**
 (`external/shflags/lib/shunit2`), which is the framework this repository
 already had. The last one is the shunit2 half of the `run_with_timeout` tests;
@@ -71,6 +73,24 @@ as-is; porting them to shunit2 is tracked as follow-up work in
   goes behind `slow_enabled`, so `SKIP_SLOW=1` stays useful.
 * Fixtures use obviously fake identifiers (serials, hostnames, ports). Never
   paste a real device serial into a test, even though nothing talks to it.
+
+## Tests that stand in for atest
+
+`atest_helper_test.sh` and the atest cases of `run_test_only_test.sh` never
+start atest. One has a stand-in for atest's TradeFed launcher, the other a
+stand-in `atest` that records what it was given.
+
+Two things keep them honest:
+
+* The stand-in launcher begins with the very lines of `atest_tradefed.sh` that
+  load the helper. In a platform checkout one case compares them with the real
+  file under `tools/asuite/`, so a change in atest shows up here. Elsewhere
+  that case is skipped.
+* The atest cases of `run_test_only_test.sh` clear the variables of a build
+  environment (`TARGET_PRODUCT`, `ANDROID_HOST_OUT`, ...) and `ATEST_HELPER`
+  before they start the script, and the stand-in repository has its own
+  `build/envsetup.sh`. Without that the outcome depends on the shell the
+  tests were started from.
 
 ## Tests that press keys
 
