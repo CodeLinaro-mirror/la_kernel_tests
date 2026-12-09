@@ -50,6 +50,24 @@ DEFAULT_DEVICE_POLL_INTERVAL="${DEFAULT_DEVICE_POLL_INTERVAL:-5s}"
 DEFAULT_ACLOUD_QUERY_TIMEOUT="${DEFAULT_ACLOUD_QUERY_TIMEOUT:-60s}"
 DEFAULT_ACLOUD_DELETE_TIMEOUT="${DEFAULT_ACLOUD_DELETE_TIMEOUT:-10m}"
 
+# --- How run_with_timeout reacts to signals ---
+# Deliberately NOT readonly either. See run_with_timeout() for the behaviour.
+#
+# RWT_SIGNAL_HOOK  Name of a function to call when a signal arrives while a
+#                  command is running, so that the caller can tell the user
+#                  what is happening: <hook> <signal> <action>. <action> is
+#                    stop     the signal is about to be passed on to the command
+#                    kill     the command is about to be killed
+#                    suspend  the command has been frozen (Ctrl+Z)
+#                    resume   the command has been continued
+#                  The hook's return status is ignored. Empty by default, so
+#                  nothing is printed. A hook has to print to stderr: it also
+#                  runs inside $( ... ), where stdout is the caller's value.
+# RWT_REPEAT_MS    A signal repeated within this many milliseconds is taken to
+#                  be the same key press arriving twice.
+RWT_SIGNAL_HOOK=""
+RWT_REPEAT_MS="${RWT_REPEAT_MS:-300}"
+
 # --- Constants ---
 readonly FETCH_SCRIPT_PATH_IN_REPO="kernel/tests/tools/fetch_artifact.sh"
 readonly KERNEL_JDK_PATH="prebuilts/jdk/jdk11/linux-x86"
@@ -734,6 +752,210 @@ function run_command() {
     return $status_code
 }
 
+# Stores the current time, in milliseconds since the epoch, in the variable
+# named by $1. Starts no subshell when bash provides EPOCHREALTIME, so it can
+# be called from a trap handler.
+function current_time_ms() {
+    if [[ -n "${EPOCHREALTIME:-}" ]]; then
+        # "1700000000.123456", or with a comma in some locales.
+        local _ctm_now="${EPOCHREALTIME/[.,]/}"
+        printf -v "$1" '%s' "${_ctm_now:0:${#_ctm_now}-3}"
+    else
+        printf -v "$1" '%s' "$(( $(date +%s) * 1000 ))"
+    fi
+}
+
+# Reads /proc/<pid>/stat for process $1 and stores its state letter, process
+# group and start time in the variables named by $2, $3 and $4. Fails when the
+# process is gone.
+function _rwt_proc_stat() {
+    local IFS=$' \t\n'
+    local _rwt_ps_text=""
+    local -a _rwt_ps_field=()
+    # The whole file, not one line: the process name is in it and may itself
+    # contain a newline.
+    { read -r -d '' _rwt_ps_text < "/proc/${1}/stat"; } 2> /dev/null || true
+    # "pid (name) state ppid pgrp ...". The name may contain ") " too, so cut
+    # at the last one.
+    [[ "$_rwt_ps_text" == *") "* ]] || return 1
+    read -r -a _rwt_ps_field <<< "${_rwt_ps_text##*) }"
+    # Digits only: these values end up in arithmetic and in 'kill'.
+    case "${_rwt_ps_field[2]:-x}${_rwt_ps_field[19]:-x}" in
+        *[!0-9]*) return 1 ;;
+    esac
+    printf -v "$2" '%s' "${_rwt_ps_field[0]}"
+    printf -v "$3" '%s' "${_rwt_ps_field[2]}"
+    printf -v "$4" '%s' "${_rwt_ps_field[19]}"
+}
+
+# Lists process $1 and everything below it, as "pid:pgid:starttime " entries,
+# in the variable named by $2. Reads /proc directly: nothing is forked, and the
+# cost follows the size of this tree rather than the number of processes on
+# the machine.
+function _rwt_walk() {
+    local IFS=$' \t\n'
+    local -a _rwt_w_queue=("$1") _rwt_w_kids=()
+    local -A _rwt_w_seen=()
+    local _rwt_w_pid _rwt_w_state _rwt_w_pgid _rwt_w_start _rwt_w_line _rwt_w_file
+    local _rwt_w_found="" _rwt_w_noglob=false _rwt_w_failglob=false
+    # The inner loop needs pathname expansion, whatever the caller has set.
+    if [[ "$-" == *f* ]]; then _rwt_w_noglob=true; set +f; fi
+    if shopt -q failglob; then _rwt_w_failglob=true; shopt -u failglob; fi
+    while (( ${#_rwt_w_queue[@]} > 0 )); do
+        _rwt_w_pid="${_rwt_w_queue[0]}"
+        _rwt_w_queue=("${_rwt_w_queue[@]:1}")
+        [[ -z "${_rwt_w_seen[$_rwt_w_pid]:-}" ]] || continue
+        _rwt_w_seen[$_rwt_w_pid]=1
+        _rwt_proc_stat "$_rwt_w_pid" _rwt_w_state _rwt_w_pgid _rwt_w_start || continue
+        _rwt_w_found+="${_rwt_w_pid}:${_rwt_w_pgid}:${_rwt_w_start} "
+        # Every thread has a list of its own: a child is listed under the
+        # thread that started it.
+        for _rwt_w_file in /proc/"${_rwt_w_pid}"/task/*/children; do
+            _rwt_w_line=""
+            { read -r _rwt_w_line < "$_rwt_w_file"; } 2> /dev/null || true
+            [[ -n "$_rwt_w_line" ]] || continue
+            read -r -a _rwt_w_kids <<< "$_rwt_w_line"
+            _rwt_w_queue+=("${_rwt_w_kids[@]}")
+        done
+    done
+    if [[ "$_rwt_w_noglob" == "true" ]]; then set -f; fi
+    if [[ "$_rwt_w_failglob" == "true" ]]; then shopt -s failglob; fi
+    printf -v "$2" '%s' "$_rwt_w_found"
+}
+
+# Sends a signal (SIGKILL unless $1 names another) to every process below the
+# calling shell, and not to the shell itself.
+function kill_descendants() {
+    local signal_name="${1:-KILL}" tree="" entry
+    local -a entries=()
+    _rwt_walk "$BASHPID" tree
+    local IFS=$' \t\n'
+    read -r -a entries <<< "$tree"
+    for entry in "${entries[@]}"; do
+        if [[ "${entry%%:*}" != "$BASHPID" ]]; then
+            kill -s "$signal_name" "${entry%%:*}" 2> /dev/null || true
+        fi
+    done
+}
+
+# Sends each given signal to every process group in the tree below 'timeout'.
+# Works on the variables of the run_with_timeout() call it serves.
+function _rwt_signal_tree() {
+    [[ -n "${_rwt_pid:-}" ]] || return 0
+    local IFS=$' \t\n'
+    local own="" ignored_a ignored_b entry pid pgid start state now_pgid now_start
+    local signal_name fresh=""
+    local -a entries=()
+    local -A groups=()
+    _rwt_proc_stat "$BASHPID" ignored_a own ignored_b || own=""
+
+    # Once 'timeout' has been collected, its PID may belong to somebody else.
+    [[ "$_rwt_reaped" == "true" ]] || _rwt_walk "$_rwt_pid" fresh
+    # Whoever was seen earlier and is still there stays on the list: once its
+    # parent has died, a process cannot be found by walking down from the top.
+    read -r -a entries <<< "$_rwt_members"
+    for entry in "${entries[@]}"; do
+        [[ " ${fresh}" != *" ${entry} "* ]] || continue
+        IFS=':' read -r pid pgid start <<< "$entry"
+        _rwt_proc_stat "$pid" state now_pgid now_start || continue
+        [[ "$now_pgid" == "$pgid" && "$now_start" == "$start" ]] || continue
+        fresh+="${entry} "
+    done
+    _rwt_members="$fresh"
+
+    # timeout's own group always, whatever the walk found: its members may
+    # have lost their parent before we got here. Unlike the two uses of its
+    # PID, this one is not held back once 'timeout' has been collected. A
+    # process the command started after the last walk is on no list, and
+    # only the group reaches it. The ID still means that group: the kernel
+    # gives it to nobody else while one member of the group is alive.
+    groups[$_rwt_pid]=1
+    read -r -a entries <<< "$fresh"
+    for entry in "${entries[@]}"; do
+        IFS=':' read -r pid pgid start <<< "$entry"
+        if (( pgid > 1 )); then groups[$pgid]=1; fi
+    done
+    # Never the process group of the shell that called run_with_timeout.
+    [[ -z "$own" ]] || unset "groups[$own]"
+
+    for signal_name in "$@"; do
+        for pgid in "${!groups[@]}"; do
+            kill -s "$signal_name" -- "-${pgid}" 2> /dev/null || true
+        done
+        # 'timeout' only moves into its own group a moment after it starts.
+        [[ "$_rwt_reaped" == "true" ]] || kill -s "$signal_name" "$_rwt_pid" 2> /dev/null || true
+    done
+}
+
+# Waits, for a moment at most, until 'timeout' has taken the place of the
+# subshell that was started for it. Until then that process ignores SIGINT, as
+# every command started with '&' does, and a SIGINT sent to it would be lost.
+function _rwt_await_timeout() {
+    [[ "$_rwt_started" != "true" && -n "${_rwt_pid:-}" ]] || return 0
+    local state="" pgid="" start="" tries=0
+    while (( tries < 2000 )); do
+        _rwt_proc_stat "$_rwt_pid" state pgid start || break
+        # 'timeout' makes itself the leader of a process group first thing.
+        if [[ "$pgid" == "$_rwt_pid" || "$state" == "Z" ]]; then break; fi
+        tries=$(( tries + 1 ))
+    done
+    _rwt_started=true
+}
+
+# Tells the caller's hook, if there is one, what is about to happen.
+function _rwt_notify() {
+    [[ -n "${RWT_SIGNAL_HOOK:-}" ]] || return 0
+    declare -F "$RWT_SIGNAL_HOOK" > /dev/null || return 0
+    "$RWT_SIGNAL_HOOK" "$@" || true
+}
+
+# Trap handler for SIGINT, SIGTERM, SIGHUP and SIGQUIT while a command runs.
+function _rwt_on_signal() {
+    local sig="$1" action="stop" now
+    _rwt_woken=true
+    current_time_ms now
+    if [[ "$sig" == "QUIT" ]]; then
+        # Never passed on: the command would dump core.
+        action="kill"
+    elif [[ -n "$_rwt_sig" ]]; then
+        # One key press often arrives more than once: the signal reaches a
+        # nested script directly and again through its own 'timeout', and a
+        # closing terminal and the shell both send SIGHUP. Only a repeat that
+        # comes clearly later means "stop waiting".
+        if [[ "$sig" == "HUP" ]]; then return 0; fi
+        if (( now >= _rwt_first_ms && now - _rwt_first_ms < RWT_REPEAT_MS )); then return 0; fi
+        action="kill"
+    else
+        _rwt_first_ms="$now"
+    fi
+    _rwt_notify "$sig" "$action"
+    [[ "$_rwt_sig" == "QUIT" ]] || _rwt_sig="$sig"
+    if [[ -z "$_rwt_pid" ]]; then
+        # The command has not been started, or its PID is not known yet.
+        [[ "$_rwt_pending" == "kill" ]] || _rwt_pending="$action"
+        return 0
+    fi
+    if [[ "$action" == "kill" ]]; then
+        _rwt_signal_tree KILL
+    else
+        _rwt_await_timeout
+        _rwt_signal_tree "$sig" CONT
+    fi
+}
+
+# Trap handler for SIGTSTP (Ctrl+Z) while a command runs.
+function _rwt_on_stop() {
+    _rwt_woken=true
+    _rwt_signal_tree STOP
+    _rwt_notify TSTP suspend
+    trap - TSTP
+    kill -s TSTP "$BASHPID"     # execution stops here until 'fg' or a signal
+    trap '_rwt_on_stop' TSTP
+    _rwt_signal_tree CONT
+    # A signal that woke us up is reported in its own right.
+    [[ -n "$_rwt_sig" ]] || _rwt_notify TSTP resume
+}
+
 # Runs a command under a hard wall-clock timeout.
 #
 # Arguments:
@@ -741,23 +963,56 @@ function run_command() {
 #   $@ - The command and its arguments.
 #
 # Returns:
-#   The command's own exit code, or $EXIT_TIMEOUT if it had to be killed.
+#   The command's own exit code, or $EXIT_TIMEOUT if it had to be killed at the
+#   deadline. After a signal (see below): 130 for SIGINT, 143 for SIGTERM, 129
+#   for SIGHUP, 131 for SIGQUIT. Only a caller that survives the signal sees
+#   those.
+#
+# Signals that arrive while the command runs:
+#   * SIGINT, SIGTERM, SIGHUP: passed on to every process the command started,
+#     also to those that moved to a process group or session of their own.
+#     'timeout' kills its own group TIMEOUT_KILL_GRACE later. A second SIGINT
+#     or SIGTERM kills everything at once.
+#   * SIGQUIT (Ctrl+\): everything is killed at once, with SIGKILL, so nothing
+#     dumps core.
+#   * SIGTSTP (Ctrl+Z): everything is frozen and the calling shell stops like
+#     any job. 'fg' continues both.
+#   * When the command has ended, whatever it left behind is killed, the
+#     caller's traps are put back, and the signal is raised again in the
+#     calling shell. The caller's own trap runs then, or the default action
+#     ends the script, exactly as for any other command.
+#   * A signal the caller ignores stays ignored, here and in the command.
+#   * RWT_SIGNAL_HOOK and RWT_REPEAT_MS, near the top of this file, adjust it.
 #
 # Notes:
 #   * stdout/stderr are passed straight through, so this works both bare
-#     (streaming, e.g. piped to tee) and inside $(...) (capturing).
+#     (streaming) and inside $(...) (capturing).
 #   * On success this function emits NO log output of its own, so capturing
 #     callers never get log noise mixed into the captured value.
 #   * '--foreground' is intentionally NOT used. Without it, 'timeout' places the
 #     child in its own process group and signals the entire group, so
 #     grandchildren (fetch_artifact, fastboot, ...) are cleaned up too. With
 #     '--foreground' they survive and keep holding the device.
-#   * stdin comes from /dev/null. That process group is not the foreground one,
-#     so a child that touches the terminal is stopped by the kernel and never
-#     wakes up: reading raises SIGTTIN, and calling tcsetattr raises SIGTTOU.
-#     'ssh -t' does call tcsetattr, which is how acloud used to freeze while
-#     booting a Cuttlefish device. With no terminal on stdin, 'ssh -t' skips
-#     that step. Anything run under a timeout is non interactive anyway.
+#   * That process group is not the terminal's foreground one, so the terminal
+#     sends it none of Ctrl+C, Ctrl+\ and Ctrl+Z. They only reach the calling
+#     shell, and bash runs a trap only when the command it waits for has
+#     ended. So the command runs in the background and is waited for with
+#     'wait', which a trap does interrupt.
+#   * A command started with '&' begins with SIGINT and SIGQUIT ignored, and
+#     could then not be stopped by either. Both are put back to the default
+#     before 'timeout' is started, so that the command starts with the same
+#     signals as one started in the foreground. Do not simplify this to
+#     'timeout ... &'.
+#   * stdin comes from /dev/null. A child that touches the terminal from a
+#     background group is stopped by the kernel and never wakes up: reading
+#     raises SIGTTIN, and calling tcsetattr raises SIGTTOU. 'ssh -t' does call
+#     tcsetattr, which is how acloud used to freeze while booting a Cuttlefish
+#     device. With no terminal on stdin, 'ssh -t' skips that step. Anything run
+#     under a timeout is non interactive anyway.
+#   * Do not put a long call inside a pipeline or $(...) if the caller's own
+#     trap has to act quickly: the signal is then handled in that subshell,
+#     and the caller's trap waits for the whole pipeline.
+#   * Uses '$!'. A caller that relies on '$!' must read it before calling.
 #   * Returns non-zero on timeout, so under 'set -e' callers MUST invoke this in
 #     a condition or append '|| rc=$?'.
 function run_with_timeout() {
@@ -769,8 +1024,104 @@ function run_with_timeout() {
         return $EXIT_FAILURE
     fi
 
+    # In a subshell, 'trap -p' still lists the parent's traps although they no
+    # longer apply there. Setting any trap first makes it truthful. A subshell
+    # has no RETURN trap, so this one changes nothing.
+    [[ "$BASHPID" == "$$" ]] || trap - RETURN
+    local _rwt_pid="" _rwt_sig="" _rwt_pending="" _rwt_woken=false
+    local _rwt_members="" _rwt_reaped=false _rwt_started=false _rwt_first_ms=0
+    local _rwt_name _rwt_text _rwt_mark="rwt-${BASHPID}-${RANDOM}${RANDOM}-end"
+    local -A _rwt_saved=()
+    local -a _rwt_taken=() _rwt_unignore=()
+    # What 'trap -p' prints for each signal: nothing for one that is not
+    # trapped. One subshell for all five. The marker lines keep them apart,
+    # because a trap command may itself span several lines.
+    _rwt_text=$(
+        for _rwt_name in INT TERM HUP QUIT TSTP; do
+            trap -p "$_rwt_name"
+            printf '%s\n' "$_rwt_mark"
+        done
+    )$'\n'
+    for _rwt_name in INT TERM HUP QUIT TSTP; do
+        _rwt_saved[$_rwt_name]="${_rwt_text%%"${_rwt_mark}"$'\n'*}"
+        _rwt_saved[$_rwt_name]="${_rwt_saved[$_rwt_name]%$'\n'}"
+        _rwt_text="${_rwt_text#*"${_rwt_mark}"$'\n'}"
+        # A signal the caller ignores stays ignored, here and in the command.
+        if [[ "${_rwt_saved[$_rwt_name]}" == "trap -- '' SIG${_rwt_name}" ]]; then
+            continue
+        fi
+        _rwt_taken+=("$_rwt_name")
+        if [[ "$_rwt_name" == "TSTP" ]]; then
+            trap '_rwt_on_stop' TSTP
+        else
+            trap "_rwt_on_signal ${_rwt_name}" "$_rwt_name"
+        fi
+        if [[ "$_rwt_name" == "INT" || "$_rwt_name" == "QUIT" ]]; then
+            _rwt_unignore+=("$_rwt_name")
+        fi
+    done
+
     local status_code=0
-    timeout -k "$TIMEOUT_KILL_GRACE" "$duration" "$@" < /dev/null || status_code=$?
+    # A signal may have arrived already. Then the command is not started.
+    if [[ -z "$_rwt_sig" ]]; then
+        (
+            (( ${#_rwt_unignore[@]} == 0 )) || trap - "${_rwt_unignore[@]}"
+            exec timeout -k "$TIMEOUT_KILL_GRACE" "$duration" "$@"
+        ) < /dev/null &
+        _rwt_pid=$!
+        # A signal that arrived before the PID was known.
+        if [[ "$_rwt_pending" == "kill" ]]; then
+            _rwt_signal_tree KILL
+        elif [[ -n "$_rwt_pending" ]]; then
+            _rwt_await_timeout
+            _rwt_signal_tree "$_rwt_sig" CONT
+        fi
+        _rwt_pending=""
+
+        while true; do
+            _rwt_woken=false
+            status_code=0
+            wait "$_rwt_pid" 2> /dev/null || status_code=$?
+            # 'wait' also returns when one of our traps ran. Asking again is
+            # safe: bash gives the same exit status each time.
+            if [[ "$_rwt_woken" == "true" ]]; then continue; fi
+            if (( status_code > 128 )) && kill -0 "$_rwt_pid" 2> /dev/null; then continue; fi
+            break
+        done
+        _rwt_reaped=true
+        # After a signal, nothing the command started may outlive it.
+        if [[ -n "$_rwt_sig" ]]; then _rwt_signal_tree KILL; fi
+        _rwt_pid=""
+    fi
+
+    # The caller's traps go back one signal at a time, each in a single step.
+    # Dropping ours first and restoring afterwards would leave a moment in
+    # which a signal the caller traps met the default action.
+    for _rwt_name in ${_rwt_taken[@]+"${_rwt_taken[@]}"}; do
+        if [[ -n "${_rwt_saved[$_rwt_name]}" ]]; then
+            eval "${_rwt_saved[$_rwt_name]}"
+        else
+            trap - "$_rwt_name"
+        fi
+    done
+
+    if [[ -n "$_rwt_sig" ]]; then
+        if [[ "$_rwt_sig" == "QUIT" ]]; then
+            # Raise it again only for a caller that traps it. A bash that does
+            # not trap SIGQUIT ignores it, so nobody else would notice.
+            [[ -z "${_rwt_saved[QUIT]}" ]] || kill -s QUIT "$BASHPID"
+            return 131
+        fi
+        # Hand the signal back: the caller's trap runs, or the default action
+        # ends the script. BASHPID rather than $$, so that inside $( ) only
+        # the subshell is affected.
+        kill -s "$_rwt_sig" "$BASHPID"
+        case "$_rwt_sig" in
+            INT) return 130 ;;
+            HUP) return 129 ;;
+            *)   return 143 ;;
+        esac
+    fi
 
     # 124: terminated by SIGTERM at the deadline.
     # 137: 128+9, the --kill-after SIGKILL had to be used.

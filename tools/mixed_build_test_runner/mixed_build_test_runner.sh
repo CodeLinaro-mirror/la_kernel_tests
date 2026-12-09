@@ -71,6 +71,64 @@ LAUNCH_ATTEMPTED=false
 # Instances left running because of --keep-device, reported at the end.
 KEPT_INSTANCES=()
 
+# --- Stopping, pausing and aborting a run -----------------------------------
+#
+# Everything the signal handlers read gets a value here, before the traps are
+# set. Under 'set -u' a handler that reads an unset variable ends the script on
+# the spot, with status 1 and a shell error instead of a cleanup.
+readonly ORIGINAL_ARGS=("$@")
+USER_RUN_ID=""
+STATE_FILE=""
+declare -A JOB_STATUS_MAP=()
+declare -i TOTAL_SUCCESS=0
+declare -i TOTAL_COMPLETED_WITH_FAILURES=0
+declare -i TOTAL_ERROR=0
+JOB_ID=""
+DEVICE_TYPE=""
+SERIAL=""
+PB_BUILD_ID=""
+TEST_TIMEOUT=""
+# True once the reports directory of this run exists. Before that nothing has
+# been started, and an interrupted run leaves no files behind.
+RUN_READY=false
+# The job being worked on (empty between jobs), what the runner is doing for
+# it, and the last job whose result went into the state file.
+CURRENT_JOB_ID=""
+CURRENT_STAGE=""
+LAST_RECORDED_JOB=""
+# False while the current job may still own a virtual device.
+JOB_TEARDOWN_DONE=true
+# The signal that interrupted the run, the exit code that goes with it, and
+# what the runner was doing at that moment.
+INTERRUPT_SIG=""
+INTERRUPT_CODE=0
+INTERRUPT_STAGE=""
+INTERRUPT_JOB=""
+# True from the moment the run is being wound down after a signal.
+CLEANING=false
+# True while a device deletion is running that Ctrl+C may skip, and when the
+# user was last told so. See cleanup_signal_counts().
+DELETION_RUNNING=false
+CLEANUP_STARTED_MS=0
+LAST_IGNORED_NOTE_MS=0
+# True once the output of a device deletion has gone into interrupt.log.
+DELETION_LOGGED=false
+# Where the messages printed after a signal are also kept.
+INTERRUPT_LOG=""
+# A command that run_shielded() is waiting for, and where its output goes.
+SHIELD_PID=""
+SHIELD_OUTPUT=""
+# Set by on_interrupt(), so that a 'wait' it interrupted is repeated.
+WAIT_WOKEN=false
+# The tee that copies the test stage's output, and the named pipes.
+TEE_PID=""
+ATEST_PIPE_DIR=""
+CLEANUP_PIPE_DIR=""
+# For this long after the device cleanup has started, Ctrl+C does not skip it.
+# People press Ctrl+C several times when a program does not stop at once, and
+# a skipped cleanup leaves a cloud instance running.
+CLEANUP_GUARD_MS="${CLEANUP_GUARD_MS:-2000}"
+
 # The templates in configs/ are the only copy of the example matrices. The
 # README and --generate-config both point at them instead of carrying their own.
 readonly CONFIG_TEMPLATE_DIR="${SCRIPT_DIR}/configs"
@@ -141,6 +199,11 @@ function cleanup_temp_files() {
     [[ -n "${CVD_SERIAL_FILE:-}" && -f "$CVD_SERIAL_FILE" ]] && rm -f "$CVD_SERIAL_FILE"
     [[ -n "${CVD_REPORT_FILE:-}" && -f "$CVD_REPORT_FILE" ]] && rm -f "$CVD_REPORT_FILE"
     [[ -n "${ATEST_LOG_FILE:-}" && -f "$ATEST_LOG_FILE" ]] && rm -f "$ATEST_LOG_FILE"
+    # A tee that has ended cannot be killed. Without '|| true' that would end
+    # this function under 'set -e', before the two directories are removed.
+    [[ -n "${TEE_PID:-}" ]] && kill -KILL "$TEE_PID" 2> /dev/null || true
+    [[ -n "${ATEST_PIPE_DIR:-}" && -d "$ATEST_PIPE_DIR" ]] && rm -rf "$ATEST_PIPE_DIR"
+    [[ -n "${CLEANUP_PIPE_DIR:-}" && -d "$CLEANUP_PIPE_DIR" ]] && rm -rf "$CLEANUP_PIPE_DIR"
     return 0
 }
 
@@ -303,6 +366,498 @@ function record_kept_instances() {
     return 0
 }
 
+# --- Stopping, pausing and aborting a run -----------------------------------
+#
+# What each key does is described in README.md, "Stopping or pausing a run".
+# Two rules shape the code below.
+#
+#   * The user is told. Every reaction to a key prints what is happening and
+#     what can be done next. Nothing here assumes the user knows.
+#   * A key must not hurt the cleanup. The terminal sends Ctrl+C to every
+#     process in the foreground, so a key press this script decides to ignore
+#     would still kill the 'sed', 'sort' and 'jq' that work out which device
+#     to delete. The device cleanup therefore runs through run_shielded().
+
+# The name of a signal the way a user knows it.
+function signal_label() {
+    case "$1" in
+        INT)  printf 'Ctrl+C' ;;
+        QUIT) printf 'Ctrl+\\' ;;
+        TSTP) printf 'Ctrl+Z' ;;
+        HUP)  printf 'SIGHUP (the terminal was closed)' ;;
+        *)    printf 'SIG%s' "$1" ;;
+    esac
+}
+
+# What the runner is doing, in words: "running the tests for job cf_mainline".
+#   $1 - a value of CURRENT_STAGE, $2 - a job id; both may be empty.
+function stage_label() {
+    local stage="$1" job="$2" text=""
+    case "$stage" in
+        snapshot)    text="listing the virtual devices that are already running" ;;
+        launch)      text="launching the virtual device" ;;
+        flash)       text="flashing the device" ;;
+        device_wait) text="waiting for the device" ;;
+        test)        text="running the tests" ;;
+        collect)     text="collecting the test logs" ;;
+        teardown)    text="deleting the virtual device" ;;
+        record)      text="recording the result" ;;
+        report)      text="writing the summary of the run" ;;
+    esac
+    if [[ -n "$text" && -n "$job" ]]; then
+        printf '%s for job %s' "$text" "$job"
+    elif [[ -n "$text" ]]; then
+        printf '%s' "$text"
+    elif [[ -n "$job" ]]; then
+        printf 'working on job %s' "$job"
+    elif [[ "$RUN_READY" == "true" ]]; then
+        printf 'between two jobs'
+    else
+        printf 'starting up'
+    fi
+}
+
+# 1400 -> "1.4s"
+function format_ms() {
+    printf '%d.%ds' "$(( $1 / 1000 ))" "$(( $1 % 1000 / 100 ))"
+}
+
+# True when the current job is a virtual one that may own a device right now.
+function device_may_exist() {
+    [[ -n "$CURRENT_JOB_ID" && "$DEVICE_TYPE" == "virtual" \
+        && "$JOB_TEARDOWN_DONE" != "true" ]] || return 1
+    [[ -n "$SERIAL" || "$LAUNCH_ATTEMPTED" == "true" ]]
+}
+
+# From the first signal on, what stdout and stderr point at may be gone: a
+# '| tee' dies with the same Ctrl+C, and a closed terminal is simply closed.
+# Writing there must cost the message, not the run, so SIGPIPE is ignored, and
+# every message is also kept in interrupt.log. SIGTTOU is ignored for the same
+# reason: after Ctrl+Z and 'kill %%' the run winds down in the background, and
+# a terminal set to 'stty tostop' would otherwise stop it at its next message.
+function begin_interrupt_output() {
+    trap '' PIPE TTOU
+    if [[ "$RUN_READY" == "true" && -z "$INTERRUPT_LOG" ]]; then
+        INTERRUPT_LOG="${REPORTS_DIR}/${RUN_ID}/interrupt.log"
+        : >> "$INTERRUPT_LOG" 2> /dev/null || INTERRUPT_LOG=""
+    fi
+}
+
+# Prints one line for the user while a run is being wound down.
+#   $1 - info, warn, error or plain    $2 - the text
+#   $3 - for error: the exit code to show with it
+function interrupt_note() {
+    local level="$1" message="$2" line="" fd=2
+    case "$level" in
+        plain) line="$message"; fd=1 ;;
+        info)  line=$(log_info "$message" 2>&1) || true; fd=1 ;;
+        error) line=$(log_error "$message" "${3:-0}" 2>&1) || true ;;
+        *)     line=$(log_warn "$message" 2>&1) || true ;;
+    esac
+    if [[ -n "$INTERRUPT_LOG" ]]; then
+        printf '%s\n' "$line" >> "$INTERRUPT_LOG" 2> /dev/null || true
+    fi
+    # When the place it should go to is gone, the terminal is the next best:
+    # somebody who pressed Ctrl+C on 'runner | tee log' is still sitting there.
+    printf '%s\n' "$line" >&"$fd" 2> /dev/null \
+        || { printf '%s\n' "$line" > /dev/tty; } 2> /dev/null \
+        || true
+}
+
+# What a key press does while the device is being deleted.
+function cleanup_skip_hint() {
+    printf 'Ctrl+C is ignored for the next %s, so that a repeated key press cannot skip the deletion by accident. After that, Ctrl+C skips it. Ctrl+\\ quits at once.' \
+        "$(format_ms "$CLEANUP_GUARD_MS")"
+}
+
+# Runs a command or a function where no key press can reach it, and waits for
+# it. Returns its exit status.
+#
+# The command runs in a background subshell that ignores SIGINT, SIGQUIT,
+# SIGTERM and SIGHUP, and so does everything it starts. This shell stays in
+# charge: on_interrupt() runs while it waits here, and decides what the key
+# means. If the answer is "give up", abandon_run() kills the command.
+function run_shielded() {
+    local status=0
+    (
+        trap '' INT QUIT TERM HUP
+        if [[ -n "$SHIELD_OUTPUT" ]]; then
+            exec > "$SHIELD_OUTPUT" 2>&1
+        fi
+        "$@"
+    ) &
+    SHIELD_PID=$!
+    while true; do
+        WAIT_WOKEN=false
+        status=0
+        wait "$SHIELD_PID" 2> /dev/null || status=$?
+        # 'wait' also returns when a trap ran. Asking again is safe: bash gives
+        # the same exit status each time.
+        if [[ "$WAIT_WOKEN" == "true" ]]; then continue; fi
+        if (( status > 128 )) && kill -0 "$SHIELD_PID" 2> /dev/null; then continue; fi
+        break
+    done
+    SHIELD_PID=""
+    return "$status"
+}
+
+# Waits for a tee that reads a named pipe to finish.
+#   $1 - its PID    $2 - the pipe
+#   $3 - optional: kill it if it has not finished after this many seconds
+function stop_tee() {
+    local pid="$1" fifo="$2" grace="${3:-}" unblock tenths=0
+    [[ -n "$pid" ]] || return 0
+    # If no command ever opened the pipe, tee is still waiting for a writer.
+    if [[ -p "$fifo" ]]; then
+        { exec {unblock}<> "$fifo" && exec {unblock}>&-; } 2> /dev/null || true
+    fi
+    if [[ -n "$grace" ]]; then
+        while kill -0 "$pid" 2> /dev/null && (( tenths < grace * 10 )); do
+            sleep 0.1 || true
+            tenths=$(( tenths + 1 ))
+        done
+        kill -KILL "$pid" 2> /dev/null || true
+    fi
+    wait "$pid" 2> /dev/null || true
+}
+
+# Closes the tee that copies the test stage's output. See stop_tee for $1.
+function finish_output_tee() {
+    [[ -n "$TEE_PID" ]] || return 0
+    stop_tee "$TEE_PID" "${ATEST_PIPE_DIR}/output" "${1:-}"
+    TEE_PID=""
+    if [[ -n "$ATEST_PIPE_DIR" ]]; then
+        rm -rf "$ATEST_PIPE_DIR"
+        ATEST_PIPE_DIR=""
+    fi
+}
+
+# run_shielded, with the command's output going to the terminal and to
+# interrupt.log.
+#
+# The output goes through a tee that ignores the same signals and carries on
+# when the terminal is gone ('tee -p'). The command therefore always has
+# somewhere to write. acloud is a Python program, and a Python program that
+# prints to a terminal that has gone away gets an error instead. The tee also
+# ignores Ctrl+Z: what the command prints as it is being paused, including the
+# notice that tells the user how to continue, is then shown at once and not
+# after the user has continued.
+function run_shielded_logged() {
+    local status=0 tee_pid=""
+    if [[ -z "$INTERRUPT_LOG" ]] \
+            || ! CLEANUP_PIPE_DIR=$(mktemp -d 2> /dev/null) \
+            || ! mkfifo "${CLEANUP_PIPE_DIR}/output" 2> /dev/null; then
+        run_shielded "$@" || status=$?
+        return "$status"
+    fi
+    # The pipe is opened inside the subshell, after the trap. A redirection on
+    # the subshell itself is opened before its first command runs, and that
+    # waits for the writer: a SIGTERM or SIGHUP in that time would end the tee,
+    # and the command below would then wait for a reader for ever.
+    (
+        trap '' INT QUIT HUP TERM PIPE TSTP
+        exec tee -p -a "$INTERRUPT_LOG" < "${CLEANUP_PIPE_DIR}/output"
+    ) &
+    tee_pid=$!
+    DELETION_LOGGED=true
+    SHIELD_OUTPUT="${CLEANUP_PIPE_DIR}/output"
+    run_shielded "$@" || status=$?
+    SHIELD_OUTPUT=""
+    stop_tee "$tee_pid" "${CLEANUP_PIPE_DIR}/output" 2
+    rm -rf "$CLEANUP_PIPE_DIR"
+    CLEANUP_PIPE_DIR=""
+    return "$status"
+}
+
+# Writes a job's result to the state file, in place of what an earlier run
+# left there for that job. Call it through run_shielded: the terminal sends
+# Ctrl+C to a 'sed' in the foreground too, and a 'sed' that is killed leaves
+# the old lines where they were.
+#   $1 - the job    $2 - SUCCESS, COMPLETED_WITH_FAILURES or ERROR
+#   $3 - "true" when --fail-fast stops the run at this job
+function write_job_state() {
+    local job="$1" status="$2" stops_run="${3:-false}"
+    sed -i "/^JOB_STATUS_${job}=/d" "$STATE_FILE" 2> /dev/null || true
+    sed -i "/^ABORTED_ON=/d" "$STATE_FILE" 2> /dev/null || true
+    echo "JOB_STATUS_${job}=${status}" >> "$STATE_FILE"
+    if [[ "$stops_run" == "true" ]]; then
+        echo "ABORTED_ON=${job}" >> "$STATE_FILE"
+    fi
+}
+
+# Echoes the command line that continues this run: the one it was started
+# with, asking to resume, quoted so that it can be pasted.
+function resume_command() {
+    local -a kept=()
+    local i=0
+    while (( i < ${#ORIGINAL_ARGS[@]} )); do
+        case "${ORIGINAL_ARGS[$i]}" in
+            --resume|--skip-initial-flash) ;;
+            --resume-from) i=$(( i + 1 )) ;;
+            *) kept+=("${ORIGINAL_ARGS[$i]}") ;;
+        esac
+        i=$(( i + 1 ))
+    done
+    printf '%q' "$0"
+    (( ${#kept[@]} == 0 )) || printf ' %q' "${kept[@]}"
+    printf ' --resume'
+}
+
+# Called by run_with_timeout() when a signal arrives while a stage is running
+# (see RWT_SIGNAL_HOOK in common_lib.sh). This is the only code that runs at
+# that moment, so it is where the user is told what the key did.
+function on_stage_signal() {
+    local sig="$1" action="$2" key
+    key=$(signal_label "$sig")
+    case "$action" in
+        suspend)
+            log_warn "${key}: paused. Everything this step started on this machine is frozen."
+            if [[ "$CURRENT_STAGE" == "test" ]]; then
+                log_warn "Tests already started on the device keep running and the ${TEST_TIMEOUT} time limit keeps counting, so a long pause can make this job's result unreliable."
+            fi
+            if [[ "$CLEANING" == "true" ]]; then
+                log_warn "Type 'fg' to continue the deletion. Typing 'kill %%' instead would skip it, as Ctrl+C does."
+            else
+                log_warn "Type 'fg' to continue. To stop the run instead, type 'kill %%'; it works like Ctrl+C."
+            fi
+            return 0
+            ;;
+        resume)
+            # To stderr, like the lines above: this function also runs inside
+            # $( ... ), where stdout is the value a helper hands back.
+            log_info "Resumed." >&2
+            return 0
+            ;;
+    esac
+    # A helper running in a subshell gets the same signal as the runner's own
+    # shell, and that shell reports it. Ctrl+\ is reported by on_interrupt.
+    [[ "$BASHPID" == "$$" && "$sig" != "QUIT" ]] || return 0
+    begin_interrupt_output
+    if [[ "$action" == "kill" ]]; then
+        interrupt_note warn "${key} again: killing it at once."
+        return 0
+    fi
+    interrupt_note warn "${key} received while $(stage_label "$CURRENT_STAGE" "$CURRENT_JOB_ID")."
+    case "$sig" in
+        INT)  interrupt_note warn "Stopping that now. Whatever is still running in ${TIMEOUT_KILL_GRACE} is killed. Press Ctrl+C again to kill it at once." ;;
+        HUP)  interrupt_note warn "Stopping that now. Whatever is still running in ${TIMEOUT_KILL_GRACE} is killed." ;;
+        *)    interrupt_note warn "Stopping that now. Whatever is still running in ${TIMEOUT_KILL_GRACE} is killed. Send the signal again, or press Ctrl+C, to kill it at once." ;;
+    esac
+    if ! device_may_exist; then
+        interrupt_note warn "After that a summary is printed."
+    elif [[ "$KEEP_DEVICE" == "true" ]]; then
+        interrupt_note warn "After that the job's virtual device is left running (--keep-device) and a summary is printed."
+    else
+        interrupt_note warn "After that the job's virtual device is deleted and a summary is printed."
+    fi
+}
+
+# While the run is being wound down: does this signal mean "give up"? When it
+# does not, says why.
+#
+# Only a device deletion can be given up, and only after the user has been
+# told so and CLEANUP_GUARD_MS have passed since. Everything else that happens
+# while a run is wound down takes a moment and is not worth skipping.
+function cleanup_signal_counts() {
+    local sig="$1" now elapsed note key
+    # A closed terminal must not cut the cleanup short.
+    [[ "$sig" != "HUP" ]] || return 1
+    key=$(signal_label "$sig")
+    current_time_ms now
+    elapsed=$(( now - CLEANUP_STARTED_MS ))
+    if [[ "$DELETION_RUNNING" != "true" ]]; then
+        note="${key} ignored: the run is already stopping, and no device is being deleted right now, so there is nothing to skip. Ctrl+\\ quits at once."
+    elif (( elapsed < 0 || elapsed >= CLEANUP_GUARD_MS )); then
+        return 0
+    else
+        note="${key} ignored. It skips the deletion only when pressed $(format_ms "$(( CLEANUP_GUARD_MS - elapsed ))") from now or later."
+    fi
+    # At most twice a second: a key held down repeats thirty times a second.
+    if (( now - LAST_IGNORED_NOTE_MS >= 500 )); then
+        LAST_IGNORED_NOTE_MS="$now"
+        interrupt_note warn "$note"
+    fi
+    return 1
+}
+
+# After a cleanup that was skipped or never ran: how to find and delete the
+# device by hand.
+function leftover_device_advice() {
+    device_may_exist || return 0
+    [[ "$KEEP_DEVICE" != "true" ]] || return 0
+    interrupt_note warn "The virtual device of job ${CURRENT_JOB_ID} may still be running."
+    interrupt_note warn "Check with 'acloud list', then delete it with 'acloud delete --instance-names <name>'. Never use '--all': it deletes every device you own."
+    if [[ -n "$SERIAL" ]]; then
+        interrupt_note warn "It was reachable over adb as ${SERIAL}."
+    fi
+}
+
+# The last thing an interrupted run prints: what finished, what did not, where
+# the files are, and how to carry on.
+function print_interrupt_summary() {
+    local code="$1"
+    local reporter="${SCRIPT_DIR}/reporter/venv/bin/matrix-reporter"
+    interrupt_note plain "==========================================================="
+    interrupt_note info "Jobs finished before the run stopped: ${TOTAL_SUCCESS} passed, ${TOTAL_COMPLETED_WITH_FAILURES} completed with test failures, ${TOTAL_ERROR} ended with an error."
+    if [[ -n "$INTERRUPT_JOB" && "$INTERRUPT_JOB" != "$LAST_RECORDED_JOB" ]]; then
+        interrupt_note info "Job ${INTERRUPT_JOB} was not finished. It has no recorded result and runs again when the run is continued."
+    fi
+    if [[ "$RUN_READY" == "true" ]]; then
+        interrupt_note info "Reports so far are in ${REPORTS_DIR}/${RUN_ID}. The matrix report was not generated, because the run did not finish."
+        if [[ -x "$reporter" ]]; then
+            interrupt_note info "To generate it for the jobs that did finish: $(printf '%q ' "$reporter" --report-dir "${REPORTS_DIR}/${RUN_ID}" --config "$JSON_FILE")"
+        fi
+    fi
+    if [[ "$KEEP_DEVICE" == "true" ]]; then
+        if (( ${#KEPT_INSTANCES[@]} > 0 )); then
+            interrupt_note warn "Virtual devices were left running because of --keep-device or --reuse-device. Free them when you are done with:"
+            interrupt_note warn "  acloud delete --instance-names ${KEPT_INSTANCES[*]}"
+        else
+            interrupt_note warn "Virtual devices may have been left running because of --keep-device or --reuse-device. Run 'acloud list' to find them, then free each one with 'acloud delete --instance-names <name>'."
+        fi
+    fi
+    if [[ "$DRY_RUN" != "true" && -n "$STATE_FILE" && -s "$STATE_FILE" ]]; then
+        interrupt_note info "To continue this run, skipping the jobs that finished:"
+        interrupt_note info "  $(resume_command)"
+    fi
+    if [[ -n "$INTERRUPT_LOG" ]]; then
+        if [[ "$DELETION_LOGGED" == "true" ]]; then
+            interrupt_note info "These messages, and what the device deletion printed, are also in ${INTERRUPT_LOG}"
+        else
+            interrupt_note info "These messages are also in ${INTERRUPT_LOG}"
+        fi
+    fi
+    interrupt_note info "Exit status: ${code}."
+    interrupt_note plain "==========================================================="
+}
+
+# Gives up: kills everything this run started and exits without cleaning up.
+# For Ctrl+\ at any time, and for Ctrl+C once a device deletion has been
+# running for CLEANUP_GUARD_MS. Never returns.
+function abandon_run() {
+    local sig="$1" code="$2"
+    set +e
+    # Nothing may interrupt the last few lines.
+    trap '' INT TERM HUP QUIT
+    begin_interrupt_output
+    if [[ "$sig" == "QUIT" ]]; then
+        interrupt_note error "Aborted by $(signal_label "$sig"). Quitting at once, without any further cleanup." "$code"
+    else
+        interrupt_note error "Device deletion skipped by $(signal_label "$sig")." "$code"
+    fi
+    # Out of the job table first. bash would otherwise print a "Killed" line
+    # for each background job, at a moment of its own choosing.
+    disown -a 2> /dev/null
+    kill_descendants KILL
+    interrupt_note warn "Everything this run started on this machine has been killed."
+    leftover_device_advice
+    if [[ -z "$INTERRUPT_JOB" ]]; then INTERRUPT_JOB="$CURRENT_JOB_ID"; fi
+    print_interrupt_summary "$code"
+    exit "$code"
+}
+
+# After SIGINT, SIGTERM or SIGHUP: cleans up the current job's device, prints
+# the summary and exits. Never returns.
+function finish_interrupted_run() {
+    set +e
+    local status=0 dest=""
+    interrupt_note plain "==========================================================="
+    interrupt_note warn "Run interrupted by $(signal_label "$INTERRUPT_SIG") while $(stage_label "$INTERRUPT_STAGE" "$INTERRUPT_JOB")."
+
+    # The tee that copies the test stage's output has nothing more to read.
+    finish_output_tee 2
+
+    # Keep what the interrupted job printed. Without this it would go with the
+    # temporary file.
+    if [[ -n "$INTERRUPT_JOB" && -n "$ATEST_LOG_FILE" && -s "$ATEST_LOG_FILE" ]]; then
+        dest="${REPORTS_DIR}/${RUN_ID}/${INTERRUPT_JOB}"
+        if mkdir -p "$dest" && run_shielded cp "$ATEST_LOG_FILE" "${dest}/runner_stdout.log"; then
+            interrupt_note info "What job ${INTERRUPT_JOB} printed before the interrupt is in ${dest}/runner_stdout.log"
+        fi
+    fi
+
+    if device_may_exist; then
+        if [[ "$KEEP_DEVICE" == "true" ]]; then
+            interrupt_note warn "The virtual device of job ${CURRENT_JOB_ID} is left running (--keep-device)."
+            record_kept_instances
+        else
+            CURRENT_STAGE="teardown"
+            # The state first, the notice second: a key that arrives while
+            # the notice is being printed is then answered correctly.
+            current_time_ms CLEANUP_STARTED_MS
+            DELETION_RUNNING=true
+            interrupt_note warn "Deleting the virtual device of job ${CURRENT_JOB_ID}. This can take a few minutes (limit ${DEFAULT_ACLOUD_DELETE_TIMEOUT})."
+            interrupt_note warn "$(cleanup_skip_hint)"
+            run_shielded_logged teardown_virtual_device || status=$?
+            DELETION_RUNNING=false
+            if (( status != 0 )); then
+                interrupt_note warn "The device deletion step ended unexpectedly (status ${status}). Check 'acloud list' for leftovers."
+            else
+                interrupt_note info "The device deletion step has ended."
+            fi
+        fi
+        JOB_TEARDOWN_DONE=true
+    elif [[ "$INTERRUPT_STAGE" == "flash" ]]; then
+        interrupt_note warn "Device ${SERIAL} was being flashed when the run was interrupted. It may be left half flashed."
+    fi
+
+    print_interrupt_summary "$INTERRUPT_CODE"
+    # Nothing should be left by now. If something is, it does not outlive us.
+    disown -a 2> /dev/null
+    kill_descendants KILL
+    exit "$INTERRUPT_CODE"
+}
+
+# Trap handler for SIGINT, SIGTERM, SIGHUP and SIGQUIT.
+#   $1 - the signal, without "SIG"    $2 - the exit code that goes with it
+function on_interrupt() {
+    local sig="$1" code="$2"
+    WAIT_WOKEN=true
+    if [[ "$sig" == "QUIT" ]]; then
+        abandon_run "$sig" "$code"
+    fi
+    if [[ "$CLEANING" == "true" ]]; then
+        if cleanup_signal_counts "$sig"; then
+            abandon_run "$sig" "$code"
+        fi
+        return 0
+    fi
+    INTERRUPT_SIG="$sig"
+    INTERRUPT_CODE="$code"
+    INTERRUPT_STAGE="$CURRENT_STAGE"
+    INTERRUPT_JOB="$CURRENT_JOB_ID"
+    CLEANING=true
+    # The terminal may be gone from here on. A message that cannot be printed
+    # must cost the message, and not end the script before the cleanup.
+    set +e
+    begin_interrupt_output
+    case "$CURRENT_STAGE" in
+        teardown)
+            # The job's own device deletion is running. That is the cleanup,
+            # so it is left to finish. The main loop then records the job's
+            # result and stops.
+            current_time_ms CLEANUP_STARTED_MS
+            DELETION_RUNNING=true
+            interrupt_note warn "$(signal_label "$sig") received while $(stage_label "$CURRENT_STAGE" "$CURRENT_JOB_ID")."
+            interrupt_note warn "The deletion is left to finish. Then the job's result is recorded and the run stops, before the next job."
+            interrupt_note warn "$(cleanup_skip_hint)"
+            if [[ "$sig" == "HUP" ]]; then
+                # This deletion was started before the terminal went away, so
+                # what it prints still goes there.
+                interrupt_note warn "The terminal is gone, and the deletion that is running still prints to it. If that stops it, the device is left behind: check 'acloud list' when you are back."
+            fi
+            return 0
+            ;;
+        record)
+            # A moment's work, and the job would have to run again without it.
+            interrupt_note warn "$(signal_label "$sig") received while $(stage_label "$CURRENT_STAGE" "$CURRENT_JOB_ID")."
+            interrupt_note warn "The run stops as soon as that is done."
+            return 0
+            ;;
+    esac
+    finish_interrupted_run
+}
+
 function parse_args() {
     while (( $# > 0 )); do
         case "$1" in
@@ -388,10 +943,15 @@ function parse_args() {
     done
 }
 
-# Set traps for cleanup right before starting execution
+# Set traps for cleanup right before starting execution.
+# README.md, "Stopping or pausing a run", describes what each key does.
 trap cleanup_temp_files EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'on_interrupt INT 130' INT
+trap 'on_interrupt TERM 143' TERM
+trap 'on_interrupt HUP 129' HUP
+trap 'on_interrupt QUIT 131' QUIT
+# run_with_timeout() calls this when a signal arrives while a stage is running.
+RWT_SIGNAL_HOOK=on_stage_signal
 
 # Dependencies check
 if ! check_command "jq"; then
@@ -412,12 +972,9 @@ if [[ ! -f "$JSON_FILE" ]]; then
     abort "JSON file not found: $JSON_FILE"
 fi
 
-USER_RUN_ID="${USER_RUN_ID:-}"
+# USER_RUN_ID, JOB_STATUS_MAP and the TOTAL_* counters are declared near the
+# top of the file, before the traps.
 STATE_FILE="${OUT_DIR}/.run_state_$(basename "${JSON_FILE}" .json)"
-declare -A JOB_STATUS_MAP=()
-declare -i TOTAL_SUCCESS=0
-declare -i TOTAL_COMPLETED_WITH_FAILURES=0
-declare -i TOTAL_ERROR=0
 
 if [[ "$RESUME" == "true" || -n "$RESUME_FROM" ]]; then
     if [[ -f "$STATE_FILE" ]]; then
@@ -458,6 +1015,7 @@ echo "RUN_ID=$RUN_ID" >> "$STATE_FILE"
 
 # Create up-front so the reporter still works when every job fails before testing.
 mkdir -p "${REPORTS_DIR}/${RUN_ID}"
+RUN_READY=true
 
 log_info "Using configuration from $JSON_FILE"
 log_info "Run ID: $RUN_ID"
@@ -614,6 +1172,11 @@ for (( i=0; i<$NUM_JOBS; i++ )); do
     TESTS_FAILED=false
     INSTANCES_BEFORE_LAUNCH=""
     LAUNCH_ATTEMPTED=false
+    # From here on the job may come to own a device. The signal handlers go by
+    # these three.
+    CURRENT_JOB_ID="$JOB_ID"
+    CURRENT_STAGE=""
+    JOB_TEARDOWN_DONE=false
 
     if [[ "$DEVICE_TYPE" == "virtual" ]]; then
         skip_launch=false
@@ -639,8 +1202,10 @@ for (( i=0; i<$NUM_JOBS; i++ )); do
             # Note what is already running. If the launch has to be killed there
             # will be no acloud report, and this is the only way left to tell
             # which instance it created.
+            CURRENT_STAGE="snapshot"
             INSTANCES_BEFORE_LAUNCH=$(acloud_instance_names)
             LAUNCH_ATTEMPTED=true
+            CURRENT_STAGE="launch"
             log_info "Launching virtual device (timeout ${LAUNCH_TIMEOUT})..."
 
             set +e
@@ -649,6 +1214,7 @@ for (( i=0; i<$NUM_JOBS; i++ )); do
                 -so "$CVD_SERIAL_FILE" -rf "$CVD_REPORT_FILE"
             LAUNCH_STATUS=$?
             set -e
+            CURRENT_STAGE=""
 
             if (( LAUNCH_STATUS == EXIT_TIMEOUT )); then
                 fail_job "Launching virtual device timed out after ${LAUNCH_TIMEOUT}."
@@ -682,11 +1248,13 @@ for (( i=0; i<$NUM_JOBS; i++ )); do
             fi
             if [[ "$skip_flash" == "false" ]]; then
                 log_info "Flashing physical device with serial: $SERIAL (timeout ${FLASH_TIMEOUT})..."
+                CURRENT_STAGE="flash"
                 set +e
                 run_with_timeout "$FLASH_TIMEOUT" \
                     "${FLASH_DEVICE_SCRIPT}" -s "$SERIAL" "${LAUNCH_ARGS[@]}"
                 LAUNCH_STATUS=$?
                 set -e
+                CURRENT_STAGE=""
                 if (( LAUNCH_STATUS == EXIT_TIMEOUT )); then
                     fail_job "Flashing physical device timed out after ${FLASH_TIMEOUT}."
                 elif (( LAUNCH_STATUS != 0 )); then
@@ -700,6 +1268,7 @@ for (( i=0; i<$NUM_JOBS; i++ )); do
 
     if [[ "$JOB_FAILED" == "false" && -n "$SERIAL" ]]; then
         log_info "Initializing device context for $SERIAL (wait up to ${DEVICE_WAIT_TIMEOUT})..."
+        CURRENT_STAGE="device_wait"
         if ! device_util::init "$SERIAL" "$DEVICE_WAIT_TIMEOUT"; then
             fail_job "Failed to initialize device_util for serial $SERIAL"
         else
@@ -710,12 +1279,41 @@ for (( i=0; i<$NUM_JOBS; i++ )); do
                 log_info "Running tests on ADB device $adb_serial (timeout ${TEST_TIMEOUT})..."
                 ATEST_LOG_FILE=$(mktemp)
 
-                # Run test
+                # Run test. Its output is copied to ATEST_LOG_FILE through a
+                # named pipe rather than '| tee', so that run_with_timeout runs
+                # in this shell and not in a pipeline subshell. A signal then
+                # reaches on_interrupt as soon as the test stage has stopped.
+                ATEST_PIPE_DIR=$(mktemp -d)
+                mkfifo "${ATEST_PIPE_DIR}/output"
+                # This tee is in the runner's process group and gets every
+                # terminal signal the runner gets. If it died first, the test
+                # stage would hit a broken pipe and fall apart before its
+                # processes could be found. '-p' keeps it copying to the file
+                # when the terminal is gone. It ignores Ctrl+Z as well, so that
+                # what was printed just before a pause is not held back. The
+                # pipe is opened after the trap: see run_shielded_logged.
+                (
+                    trap '' INT QUIT HUP TERM PIPE TSTP
+                    exec tee -p "$ATEST_LOG_FILE" < "${ATEST_PIPE_DIR}/output"
+                ) &
+                TEE_PID=$!
+                CURRENT_STAGE="test"
                 set +e
+                # The redirection is done inside the child. On the function
+                # call it would apply to this shell as well.
                 run_with_timeout "$TEST_TIMEOUT" \
-                    "${RUN_TEST_SCRIPT}" --no-force-wifi-connection -ta --no-fail-fast -s "$adb_serial" -t "$TEST_SUITE" 2>&1 | tee "$ATEST_LOG_FILE"
-                TEST_STATUS=${PIPESTATUS[0]}
+                    bash -c 'exec "$@" > "$0" 2>&1' "${ATEST_PIPE_DIR}/output" \
+                    "${RUN_TEST_SCRIPT}" --no-force-wifi-connection -ta --no-fail-fast -s "$adb_serial" -t "$TEST_SUITE"
+                TEST_STATUS=$?
                 set -e
+                CURRENT_STAGE="collect"
+                if (( TEST_STATUS == EXIT_TIMEOUT )); then
+                    # A process the test stage left behind may still hold the
+                    # pipe open. Do not wait for it.
+                    finish_output_tee 2
+                else
+                    finish_output_tee
+                fi
 
                 if [[ $TEST_STATUS -ne 0 ]]; then
                     if grep -q -E "Passed: [0-9]+, Failed: [0-9]+" "$ATEST_LOG_FILE"; then
@@ -771,14 +1369,28 @@ for (( i=0; i<$NUM_JOBS; i++ )); do
         fi
     fi
 
+    CURRENT_STAGE=""
     if [[ "$DEVICE_TYPE" == "virtual" ]]; then
         if [[ "$KEEP_DEVICE" == "true" ]]; then
             log_info "Skipping virtual device teardown (--keep-device)."
             record_kept_instances
         else
-            teardown_virtual_device
+            # Through run_shielded, so that a key pressed now cannot kill the
+            # helpers that work out which device to delete. If a signal does
+            # arrive, on_interrupt lets this deletion finish, and the run stops
+            # at the end of this job.
+            CURRENT_STAGE="teardown"
+            run_shielded teardown_virtual_device \
+                || log_warn "The device teardown ended unexpectedly. Check 'acloud list' for leftovers."
         fi
     fi
+    # The job owns no device any more. Its result is recorded next, and a
+    # signal that arrives meanwhile waits until that is done: see on_interrupt.
+    # The state file is written through run_shielded, so that the key cannot
+    # kill the 'sed' that does it either.
+    CURRENT_STAGE="record"
+    DELETION_RUNNING=false
+    JOB_TEARDOWN_DONE=true
 
     if [[ -n "$CVD_REPORT_FILE" ]]; then
         rm -f "$CVD_REPORT_FILE"
@@ -788,33 +1400,47 @@ for (( i=0; i<$NUM_JOBS; i++ )); do
     if [[ "$JOB_FAILED" == "false" && "$TESTS_FAILED" == "false" ]]; then
         log_info "Job $JOB_ID completed successfully."
         TOTAL_SUCCESS+=1
-        sed -i "/^JOB_STATUS_${JOB_ID}=/d" "$STATE_FILE" 2>/dev/null || true
-        sed -i "/^ABORTED_ON=/d" "$STATE_FILE" 2>/dev/null || true
-        echo "JOB_STATUS_${JOB_ID}=SUCCESS" >> "$STATE_FILE"
+        run_shielded write_job_state "$JOB_ID" SUCCESS
+        LAST_RECORDED_JOB="$JOB_ID"
     elif [[ "$JOB_FAILED" == "false" && "$TESTS_FAILED" == "true" ]]; then
         log_warn "Job $JOB_ID completed, but some tests failed."
         TOTAL_COMPLETED_WITH_FAILURES+=1
-        sed -i "/^JOB_STATUS_${JOB_ID}=/d" "$STATE_FILE" 2>/dev/null || true
-        sed -i "/^ABORTED_ON=/d" "$STATE_FILE" 2>/dev/null || true
-        echo "JOB_STATUS_${JOB_ID}=COMPLETED_WITH_FAILURES" >> "$STATE_FILE"
+        run_shielded write_job_state "$JOB_ID" COMPLETED_WITH_FAILURES
+        LAST_RECORDED_JOB="$JOB_ID"
     else
         log_error "Job $JOB_ID failed setup or crashed." || true
         TOTAL_ERROR+=1
-        sed -i "/^JOB_STATUS_${JOB_ID}=/d" "$STATE_FILE" 2>/dev/null || true
-        echo "JOB_STATUS_${JOB_ID}=ERROR" >> "$STATE_FILE"
+        run_shielded write_job_state "$JOB_ID" ERROR "$FAIL_FAST"
+        LAST_RECORDED_JOB="$JOB_ID"
         # Option B for fail-fast: only abort on ERROR (not COMPLETED_WITH_FAILURES)
         if [[ "$FAIL_FAST" == "true" ]]; then
-            sed -i "/^ABORTED_ON=/d" "$STATE_FILE" 2>/dev/null || true
-            echo "ABORTED_ON=${JOB_ID}" >> "$STATE_FILE"
             log_error "Aborting entirely due to ERROR in job $JOB_ID (--fail-fast)." || true
             FAIL_FAST_ABORTED=true
             break
         else
-            sed -i "/^ABORTED_ON=/d" "$STATE_FILE" 2>/dev/null || true
-            log_warn "Continuing to next job (default behavior)."
+            # Not when a signal is waiting: the run is about to stop.
+            if [[ -z "$INTERRUPT_SIG" ]]; then
+                log_warn "Continuing to next job (default behavior)."
+            fi
         fi
     fi
+
+    CURRENT_STAGE=""
+    CURRENT_JOB_ID=""
+    # A signal arrived while this job's device was being deleted or its result
+    # recorded. Both were left to finish. The run stops here.
+    if [[ -n "$INTERRUPT_SIG" ]]; then
+        finish_interrupted_run
+    fi
 done
+
+# The same, when '--fail-fast' left the loop first.
+CURRENT_STAGE=""
+CURRENT_JOB_ID=""
+if [[ -n "$INTERRUPT_SIG" ]]; then
+    finish_interrupted_run
+fi
+CURRENT_STAGE="report"
 
 echo "==========================================================="
 if [[ "$DRY_RUN" == "true" ]]; then
