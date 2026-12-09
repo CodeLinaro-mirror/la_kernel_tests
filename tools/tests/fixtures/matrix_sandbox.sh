@@ -10,9 +10,13 @@
 #   tools/launch_cvd.sh             stub, behaviour from LAUNCH_STUB_MODE
 #   tools/flash_device.sh           stub, behaviour from FLASH_STUB_MODE
 #   tools/run_test_only.sh          stub, behaviour from TEST_STUB_MODE
+#   tools/fake_atest.py             stand-in for atest, used by TEST_STUB_MODE=atest
 #   tools/mixed_build_test_runner/  the script under test
 #   bin/                            stubs for adb, acloud, pontis (put on PATH)
 #   state/                          scratch space the stubs write to
+#
+# The stubs that can run for a while record their PID in state/<name>.pid, so a
+# test can check afterwards that nothing was left running.
 
 # The caller must export TOOLS_DIR (kernel/tests/tools).
 REAL_TOOLS="${TOOLS_DIR:?matrix_sandbox.sh needs TOOLS_DIR}"
@@ -32,6 +36,8 @@ function make_sandbox() {
     # --- launch_cvd.sh stub -------------------------------------------------
     # 'hang' starts a grandchild too, so a test can prove the timeout kills the
     # whole process group and not just the script it launched.
+    # LAUNCH_STUB_HANG_FROM=N turns the Nth launch of a run, and every later
+    # one, into a 'hang', so that the jobs before it can finish.
     cat > "$root/tools/launch_cvd.sh" <<'STUB'
 #!/usr/bin/env bash
 set -u
@@ -48,6 +54,11 @@ for a in "$@"; do
     prev="$a"
 done
 echo "$@" >> "$STATE/launch_argv.log"
+echo "$$" > "$STATE/launch.pid"
+if [[ -n "${LAUNCH_STUB_HANG_FROM:-}" ]] \
+        && (( $(wc -l < "$STATE/launch_argv.log") >= LAUNCH_STUB_HANG_FROM )); then
+    MODE="hang"
+fi
 echo "launch_cvd stub: mode=$MODE"
 
 # Model acloud creating the remote instance. This happens before anything can
@@ -104,8 +115,9 @@ STUB
     cat > "$root/tools/flash_device.sh" <<'STUB'
 #!/usr/bin/env bash
 set -u
+echo "$$" > "${STUB_STATE_DIR:?}/flash.pid"
 case "${FLASH_STUB_MODE:-success}" in
-    hang) sleep 3000 ;;
+    hang) echo "flash stub: mode=hang"; sleep 3000 ;;
     fail) exit 1 ;;
     *)    echo "flash stub ok"; exit 0 ;;
 esac
@@ -128,10 +140,19 @@ STUB
     #   agent_noisy the same, made hard to read (see the stub)
     #   noresult    names its directory and then dies before writing results,
     #               like an atest that is killed by the test timeout
+    #
+    # And one mode that behaves like atest when a signal arrives:
+    #   atest       runs tools/fake_atest.py, which starts a stand-in for
+    #               TradeFed in a session of its own and passes only SIGINT on
+    #               to it, as atest does. STUB_TF=stubborn makes that stand-in
+    #               ignore SIGINT and SIGTERM. STUB_TF=holder makes it also
+    #               keep the test stage's output open, like a process that a
+    #               timed out test stage leaves behind.
     cat > "$root/tools/run_test_only.sh" <<'STUB'
 #!/usr/bin/env bash
 set -u
 MODE="${TEST_STUB_MODE:-success}"
+echo "$$" > "${STUB_STATE_DIR:?}/run_test_only.pid"
 
 # The directory a real atest writes to. test_result is there from the start
 # and stays empty until atest finishes.
@@ -193,6 +214,12 @@ case "$MODE" in
         name_results_dir
         exit 143
         ;;
+    atest)
+        python3 "$(dirname "$0")/fake_atest.py"
+        status=$?
+        echo "run_test_only stub: atest ended with status ${status}"
+        exit "$status"
+        ;;
     *)
         echo "Passed: 1, Failed: 0"
         # Must be a real readable directory, because the runner copies it.
@@ -203,6 +230,92 @@ case "$MODE" in
         exit 0
         ;;
 esac
+STUB
+
+    # --- atest stand-in -----------------------------------------------------
+    # What matters about atest here is what it does with a signal, so that part
+    # is copied from tools/asuite/atest: test_runner_base.py starts TradeFed
+    # with start_new_session=True and installs a SIGINT handler that prints two
+    # lines and passes SIGINT on to TradeFed's process group, and atest_main.py
+    # wraps stdout so that every printed line is also written to a log file.
+    # The handler must not flush: the real one does not, and a handler that
+    # flushes can fail when the signal arrives twice.
+    cat > "$root/tools/fake_atest.py" <<'STUB'
+import logging
+import os
+import signal
+import subprocess
+import sys
+import time
+
+STATE = os.environ["STUB_STATE_DIR"]
+MODE = os.environ.get("STUB_TF", "normal")
+
+
+class StreamToLogger:
+    """As atest_main._StreamToLogger: print to the stream, log each full line."""
+
+    def __init__(self, logger, level, printer):
+        self._logger = logger
+        self._level = level
+        self._printer = printer
+        self._buffers = []
+
+    def write(self, buf):
+        self._printer.write(buf)
+        if not buf:
+            return
+        full = "".join(self._buffers) + buf
+        self._buffers.clear()
+        lines = full.split("\n")
+        for line in lines[:-1]:
+            self._logger.log(self._level, line)
+        if lines[-1]:
+            self._buffers.append(lines[-1])
+
+    def flush(self):
+        self._printer.flush()
+
+
+logging.basicConfig(filename=os.path.join(STATE, "fake_atest.log"),
+                    level=logging.DEBUG, force=True)
+sys.stdout = StreamToLogger(logging.getLogger(""), 25, sys.stdout)
+sys.stderr = StreamToLogger(logging.getLogger(""), 45, sys.stderr)
+
+tradefed = 'echo $$ > "$STUB_STATE_DIR/tf.pid"; '
+if MODE in ("stubborn", "holder"):
+    tradefed += 'trap "" INT TERM; '
+tradefed += 'while :; do echo tick >> "$STUB_STATE_DIR/tf.log"; sleep 0.2; done'
+# TradeFed's output goes to a file, as in atest's default mode. In 'holder'
+# mode it inherits the test stage's output instead.
+output = None if MODE == "holder" else open(os.path.join(STATE, "tf_output.log"), "w")
+proc = subprocess.Popen(tradefed, start_new_session=True, shell=True,
+                        stderr=subprocess.STDOUT, stdout=output)
+with open(os.path.join(STATE, "atest.pid"), "w") as handle:
+    handle.write(str(os.getpid()))
+handler_runs = os.open(os.path.join(STATE, "atest_handler_runs"),
+                       os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+
+
+def signal_handler(_signal_number, _frame):
+    os.write(handler_runs, b"x")  # for the tests: one byte per run of the handler
+    print("Process ID: %s", proc.pid)
+    try:
+        logging.info("Ctrl-C received. Killing process group ID: %s", os.getpgid(proc.pid))
+        print("Info: Ctrl-C received. Killing process group ID: %s" % os.getpgid(proc.pid))
+        os.killpg(os.getpgid(proc.pid), signal.SIGINT)
+    except ProcessLookupError as error:
+        print("Info: %s" % error)
+
+
+signal.signal(signal.SIGINT, signal_handler)
+count = 0
+while proc.poll() is None:
+    count += 1
+    # Unbuffered, so that a test can see the stage is running.
+    os.write(1, ("[atest] tick %d\n" % count).encode())
+    time.sleep(0.2)
+print("[atest] the test harness has ended")
 STUB
 
     # --- adb stub -----------------------------------------------------------
@@ -231,6 +344,10 @@ exit 0
 STUB
 
     # --- acloud stub --------------------------------------------------------
+    # ACLOUD_DELETE_STUB_MODE: ok (the default), hang, explode, or slow, which
+    # prints a line every quarter of a second for ACLOUD_DELETE_SECONDS
+    # (default 3) and then writes state/acloud_delete.done.
+    # ACLOUD_LIST_SECONDS makes 'list' take that long.
     cat > "$root/bin/acloud" <<'STUB'
 #!/usr/bin/env bash
 set -u
@@ -238,6 +355,10 @@ STATE="${STUB_STATE_DIR:?}"
 echo "acloud $*" >> "$STATE/acloud.log"
 case "${1:-}" in
     list)
+        if [[ -n "${ACLOUD_LIST_SECONDS:-}" ]]; then
+            echo "$$" > "$STATE/acloud_list.pid"
+            sleep "$ACLOUD_LIST_SECONDS"
+        fi
         if [[ -f "$STATE/acloud_instances" ]]; then
             n=0
             while read -r name; do
@@ -248,10 +369,20 @@ case "${1:-}" in
         fi
         ;;
     delete)
+        echo "$$" > "$STATE/acloud_delete.pid"
         if [[ "${ACLOUD_DELETE_STUB_MODE:-ok}" == "hang" ]]; then sleep 3000; fi
         if [[ "${ACLOUD_DELETE_STUB_MODE:-ok}" == "explode" ]]; then
             echo "acloud.errors.GetGceZoneError: Can't get zone" >&2
             exit 157
+        fi
+        if [[ "${ACLOUD_DELETE_STUB_MODE:-ok}" == "slow" ]]; then
+            steps=$(( ${ACLOUD_DELETE_SECONDS:-3} * 4 ))
+            for (( step = 1; step <= steps; step++ )); do
+                echo "acloud stub: deleting, step ${step} of ${steps}"
+                sleep 0.25
+            done
+            echo "acloud stub: deleted"
+            echo "done" > "$STATE/acloud_delete.done"
         fi
         ;;
 esac
@@ -268,6 +399,63 @@ STUB
 
     chmod +x "$root/tools/launch_cvd.sh" "$root/tools/flash_device.sh" \
              "$root/tools/run_test_only.sh" "$root/bin/"*
+}
+
+# Puts a 'sed' into the sandbox's bin/ that is the real sed, except that it
+# can be told to pause first. The runner's bookkeeping takes a few
+# milliseconds; this holds one step of it open long enough for a test to press
+# a key right there.
+#   install_pausing_sed <sandbox dir>
+# When SED_STUB_PAUSE_ON is set and the arguments contain that text, the
+# wrapper writes state/sed.pid and waits SED_STUB_PAUSE_SECONDS (default 5)
+# before it runs the real sed.
+function install_pausing_sed() {
+    local root="$1"
+    cat > "$root/bin/sed" <<'STUB'
+#!/usr/bin/env bash
+if [[ -n "${SED_STUB_PAUSE_ON:-}" && "$*" == *"${SED_STUB_PAUSE_ON}"* ]]; then
+    echo "$$" > "${STUB_STATE_DIR:?}/sed.pid"
+    sleep "${SED_STUB_PAUSE_SECONDS:-5}"
+fi
+# The real sed: the first one on PATH outside the directory this file is in.
+own_dir="$(cd "$(dirname "$0")" && pwd)"
+rest=""
+IFS=':' read -r -a parts <<< "$PATH"
+for part in "${parts[@]}"; do
+    [[ -n "$part" && ! "$part" -ef "$own_dir" ]] && rest+="${rest:+:}${part}"
+done
+PATH="$rest"
+exec sed "$@"
+STUB
+    chmod +x "$root/bin/sed"
+}
+
+# Writes a matrix config with two virtual jobs, job_one and job_two.
+#   make_two_virtual_jobs_config <path> [extra global_config json]
+function make_two_virtual_jobs_config() {
+    local path="$1" extra="${2:-}"
+    local extra_line="" job
+    [[ -n "$extra" ]] && extra_line="    ${extra},"
+    {
+        printf '{\n  "global_config": {\n%s\n    "test_suite": "dummy_suite"\n  },\n  "jobs": [\n' "$extra_line"
+        for job in one two; do
+            cat <<EOF
+    {
+      "job_id": "job_${job}",
+      "display_name": "Job ${job}",
+      "device_type": "virtual",
+      "builds": {
+        "pb": {
+          "branch": "git_main",
+          "target": "aosp_cf_x86_64_only_phone-trunk_staging-userdebug",
+          "build_id": "16407304"
+        }
+      }
+    }$([[ "$job" == "one" ]] && echo ",")
+EOF
+        done
+        printf '  ]\n}\n'
+    } > "$path"
 }
 
 # Writes a one job matrix config.

@@ -430,13 +430,13 @@ function adb_getprop() {
     local property_name="$2"
     local timeout_spec="${3:-${DEFAULT_ADB_TIMEOUT:-5s}}"
 
-    local exit_code=0
     local raw_output
-    raw_output=$(timeout -k 1s "$timeout_spec" adb -s "$device_serial" shell getprop "$property_name" < /dev/null) || exit_code=$?
-
-    if (( exit_code == 124 || exit_code == 137 )); then
-        log_warn "Timeout ($timeout_spec) reached while retrieving $property_name for device '$device_serial'."
-    fi
+    # Through run_with_timeout rather than a bare 'timeout', so that Ctrl+C
+    # stops the query at once. It also prints the warning when the query times
+    # out, and reads stdin from /dev/null. A failed or timed out query leaves
+    # the value empty; '|| true' keeps it from ending a caller under 'set -e'.
+    raw_output=$(TIMEOUT_KILL_GRACE=1s run_with_timeout "$timeout_spec" \
+        adb -s "$device_serial" shell getprop "$property_name") || true
 
     # Emit the sanitized, whitespace-stripped property string onto stdout
     printf "%s" "${raw_output//[[:space:]]/}"
