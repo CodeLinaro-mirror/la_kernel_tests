@@ -34,9 +34,20 @@ bash tests/device_cleanup_test.sh
 | `atest_log_parse_test.sh` | a missing "Test logs:" line degrades the job instead of aborting the run and leaking a device, and the results are still found when a coding agent starts atest and that line is never printed |
 | `device_cleanup_test.sh` | only instances this run created are deleted, and `acloud delete --all` is never issued |
 | `config_template_test.sh` (shunit2) | the tracked templates carry no serial, pinned build id or real internal branch name (the repo is mirrored to AOSP), and `--generate-config` prints exactly those templates |
+| `signal_handling_test.sh` (shunit2) | Ctrl+C, Ctrl+\\, Ctrl+Z, SIGTERM, a closed terminal and output piped into `tee`: the running step stops with everything it started, the device of the interrupted job is deleted and no other, every key is answered with a message, and no job gets a result it did not earn or loses one it did |
 
 `device_cleanup_test.sh` is the one to keep green. The scenarios in it come
 from a real incident where somebody else's Cuttlefish instance was deleted.
+
+## Note on `signal_handling_test.sh`
+
+It presses the keys on a real pseudo-terminal, through
+[`../../tests/fixtures/pty_driver.py`](../../tests/fixtures/pty_driver.py);
+[`../../tests/README.md`](../../tests/README.md) says why and how. Each case
+waits for the runner's own output before it presses a key, and where a moment
+is too short to hit, a stub holds it open (`install_pausing_sed` in the sandbox
+builder). The messages the suite looks for are the ones a user reads, so a
+reworded message means updating the suite, and the README table it summarises.
 
 ## Note on `atest_log_parse_test.sh`
 
