@@ -17,6 +17,7 @@ belongs in the test that enforces the fix.
 | Every job is listed as a runner crash although its tests passed | [7](#7-every-job-is-reported-as-a-crash-although-the-tests-passed) |
 | Ctrl+C gives the prompt back but the run carries on, or does nothing | [8](#8-ctrlc-gives-the-prompt-back-but-the-run-carries-on) |
 | TradeFed is still running after a job's tests timed out | [9](#9-tradefed-keeps-running-after-a-test-timeout) |
+| TradeFed ends as soon as it starts, with "No functional server found" | [10](#10-tradefed-ends-at-start-up-with-no-functional-server-found) |
 
 ---
 
@@ -258,6 +259,93 @@ for the part that is fixed: the run carries on to the next job.
 
 ---
 
+## 10. TradeFed ends at start-up with "No functional server found"
+
+**Symptom.** A job fails within a minute of starting its tests, and no test
+runs. atest reports:
+
+```
+Error starting feature server: io.grpc.ManagedChannelProvider$ProviderNotFoundException: No functional server found.
+TradeFed subprocess exited early with exit code=1(CONFIG_EXCEPTION).
+```
+
+The device and the test have nothing to do with it.
+
+**Cause.** The jars TradeFed is started with. For a test that does not support
+atest's minimal build, which includes LTP and kselftest, atest's launcher
+('atest_tradefed.sh') gets the classpath from its helper
+('atest_script_help.sh'). When ANDROID_HOST_OUT_TESTCASES is set, and
+'envsetup.sh' sets it, that helper adds every jar under
+'out/host/linux-x86/testcases/*/'. Those are the jars of whatever host tests
+happen to be built, easily more than a hundred, and a few of them carry the
+class android.app.Application. gRPC takes that class as proof that it is
+running on an Android device and does not look for the kind of server a
+workstation has. TradeFed's feature server cannot start.
+
+To see which jars do it:
+
+```
+grep -l android/app/Application.class out/host/linux-x86/testcases/*/*.jar
+```
+
+**How to confirm.** The reason is in what TradeFed printed. Where that ends up
+depends on who started atest. A person at a terminal sees it under
+"Unexpected Issue. Raw Output:". When a coding agent started atest, atest
+keeps its own output back (section 7), and the reason is only in 'atest.log':
+in the job's report directory, or in the directory atest names in
+"Atest results and logs directory:". The line "Using TF_PATH:" in the same
+place is the classpath. Entries with '/testcases/' in them are the test jars.
+
+**Now.** 'run_test_only.sh' starts atest with ATEST_HELPER pointing at
+'lib/atest_helper_no_test_jars.sh'. atest's launcher sources that file in
+place of its own helper. The file hides ANDROID_HOST_OUT_TESTCASES, runs
+atest's helper, which then adds no test jar, and puts the variable back,
+because TradeFed needs it. Every run says so:
+
+```
+Keeping host test jars off TradeFed's classpath: ATEST_HELPER=... To run without this, start the run with 'ATEST_HELPER=' (the empty value).
+```
+
+Tests that use atest's minimal build are not affected. There atest gives
+TradeFed the classpath itself.
+
+**To switch it off,** start the run with ATEST_HELPER set to the empty value:
+
+```
+ATEST_HELPER= ./mixed_build_test_runner.sh -c configs/local_ltp.json
+```
+
+'run_test_only.sh' leaves ATEST_HELPER alone whenever the caller has set it,
+to the empty value or to a helper of their own, and says that it does. Do this
+when a test turns out to need one of the host test jars. That shows as a Java
+class that cannot be found.
+
+**An atest without the hook.** Only 'atest_tradefed.sh' reads ATEST_HELPER,
+and it is not a documented interface. A launcher that does not read it ignores
+the setting, and 'run_test_only.sh' warns about that when the launcher has
+already been built. The classpath then has to be given in full:
+
+```
+export ATEST_HOST_JARS="$ANDROID_HOST_OUT/tradefed/*:$ANDROID_HOST_OUT/framework/atest-tradefed.jar:..."
+```
+
+with those of the jars 'atest_tradefed.sh' lists under "deps" that exist in
+'$ANDROID_HOST_OUT/framework/'.
+
+**A checkout the launcher cannot take the file from.** atest's launcher
+sources the file without quotes around its name. When the path of the checkout
+has a space or one of * ? [ in it, or the file cannot be read,
+'run_test_only.sh' says so and starts atest without ATEST_HELPER. The way out
+is the same as above: give the classpath in full with ATEST_HOST_JARS.
+
+**Guarded by** [tools/tests/atest_helper_test.sh](../../tests/atest_helper_test.sh)
+for the file atest sources, with a case that fails when atest changes how its
+launcher loads the helper, and by
+[tools/tests/run_test_only_test.sh](../../tests/run_test_only_test.sh) for what
+'run_test_only.sh' hands to atest. The real fix belongs in atest (b/594521419).
+
+---
+
 ## Things that look like fixes but are not
 
 **Raising acloud's --boot-timeout.** The help text does not mention it, but the
@@ -277,6 +365,11 @@ unchanged when it is unset.
 **'timeout --foreground'.** See section 1.
 
 **Hiding the agent from atest.** See section 7.
+
+**Deleting the jars that carry android.app.Application.** They come back. For
+a test without minimal build, atest rebuilds every host module that has a jar
+under 'out/host/linux-x86/framework/', and the tests those jars belong to have
+one. See section 10.
 
 **Starting the command with a plain 'timeout ... &'.** Waiting with 'wait' is
 what lets a trap run, so this looks like all that is needed. A command started

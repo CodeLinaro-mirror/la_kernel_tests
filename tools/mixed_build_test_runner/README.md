@@ -140,6 +140,11 @@ The script tracks the outcome of every job and categorizes them into three disti
 | `--reuse-device` | Look for an existing, running virtual device from a previous job and reuse it instead of launching a new one. **Implies `--keep-device`**. This massively speeds up testing on the same machine. |
 | `--skip-initial-flash` | Skip the physical device flashing step (`flash_device.sh`) **only** for the first physical job in the queue. Extremely useful when resuming a matrix on a device that is already flashed. |
 
+### Environment variables
+| Variable | Effect |
+| :--- | :--- |
+| `ATEST_HELPER` | Leave it unset. The tests then run with the jars of unrelated host tests kept off TradeFed's classpath, and each job's log says so. Start the run with `ATEST_HELPER=` (the empty value) to get atest's own classpath back. See [troubleshooting, section 10](docs/troubleshooting.md#10-tradefed-ends-at-start-up-with-no-functional-server-found). |
+
 ### How virtual devices are cleaned up
 
 The runner never issues `acloud delete --all`. That would remove every
