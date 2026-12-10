@@ -16,7 +16,7 @@
 
 import errno
 import random
-from socket import *  # pylint: disable=wildcard-import
+import socket
 import time
 import unittest
 
@@ -78,7 +78,8 @@ class IPv6SourceAddressSelectionTest(multinetwork_base.MultiNetworkBaseTest):
   def GetSourceIP(self, netid, mode="mark"):
     s = self.BuildSocket(6, net_test.UDPSocket, netid, mode)
     # Because why not...testing for temporary addresses is a separate thing.
-    s.setsockopt(IPPROTO_IPV6, IPV6_ADDR_PREFERENCES, IPV6_PREFER_SRC_PUBLIC)
+    s.setsockopt(socket.IPPROTO_IPV6, IPV6_ADDR_PREFERENCES,
+                 IPV6_PREFER_SRC_PUBLIC)
 
     s.connect((net_test.IPV6_ADDR, 123))
     src_addr = s.getsockname()[0]
@@ -92,7 +93,8 @@ class IPv6SourceAddressSelectionTest(multinetwork_base.MultiNetworkBaseTest):
   def assertAddressHasExpectedAttributes(
       self, address, expected_ifindex, expected_flags):
     ifa_msg = self.iproute.GetAddress(address)[0]
-    self.assertEqual(AF_INET6 if ":" in address else AF_INET, ifa_msg.family)
+    self.assertEqual(
+        socket.AF_INET6 if ":" in address else socket.AF_INET, ifa_msg.family)
     self.assertEqual(64, ifa_msg.prefixlen)
     self.assertEqual(iproute.RT_SCOPE_UNIVERSE, ifa_msg.scope)
     self.assertEqual(expected_ifindex, ifa_msg.index)
@@ -103,7 +105,7 @@ class IPv6SourceAddressSelectionTest(multinetwork_base.MultiNetworkBaseTest):
     return ifa_msg.flags & iproute.IFA_F_TENTATIVE
 
   def BindToAddress(self, address):
-    s = net_test.UDPSocket(AF_INET6)
+    s = net_test.UDPSocket(socket.AF_INET6)
     try:
       s.bind((address, 0, 0, 0))
     finally:
@@ -111,7 +113,7 @@ class IPv6SourceAddressSelectionTest(multinetwork_base.MultiNetworkBaseTest):
 
   def SendWithSourceAddress(self, address, netid, dest=net_test.IPV6_ADDR):
     pktinfo = multinetwork_base.MakePktInfo(6, address, 0)
-    cmsgs = [(net_test.SOL_IPV6, IPV6_PKTINFO, pktinfo)]
+    cmsgs = [(net_test.SOL_IPV6, socket.IPV6_PKTINFO, pktinfo)]
     s = self.BuildSocket(6, net_test.UDPSocket, netid, "mark")
     try:
       return csocket.Sendmsg(s, (dest, 53), b"Hello", cmsgs, 0)
