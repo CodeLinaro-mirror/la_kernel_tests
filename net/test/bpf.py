@@ -18,10 +18,8 @@
 
 import ctypes
 import errno
-import os
 import resource
 import socket
-import sys
 
 import csocket
 import cstruct
