@@ -26,8 +26,6 @@ import net_test
 import sock_diag
 import tcp_test
 
-# pylint: disable=bad-whitespace
-
 # //include/linux/fs.h
 MNT_FORCE       = 1         # Attempt to forcibly umount
 MNT_DETACH      = 2         # Just detach from the tree
@@ -66,8 +64,6 @@ CLONE_NEWIPC    = 0x08000000   # New ipc namespace
 CLONE_NEWUSER   = 0x10000000   # New user namespace
 CLONE_NEWPID    = 0x20000000   # New pid namespace
 CLONE_NEWNET    = 0x40000000   # New network namespace
-
-# pylint: enable=bad-whitespace
 
 libc = ctypes.CDLL(ctypes.util.find_library('c'), use_errno=True)
 
