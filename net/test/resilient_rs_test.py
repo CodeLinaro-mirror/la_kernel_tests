@@ -16,7 +16,6 @@
 
 import posix
 import select
-from socket import *  # pylint: disable=wildcard-import
 import time
 import unittest
 from math import pow
