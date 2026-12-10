@@ -15,9 +15,9 @@
 # limitations under the License.
 
 import random
+import socket
 
 from scapy import all as scapy
-from socket import *
 
 import net_test
 
@@ -188,7 +188,7 @@ def ICMPReply(version, srcaddr, dstaddr, packet):
   return ("ICMPv%d echo reply" % version, packet)
 
 def NS(srcaddr, tgtaddr, srcmac):
-  solicited = inet_pton(AF_INET6, tgtaddr)
+  solicited = socket.inet_pton(socket.AF_INET6, tgtaddr)
   last3bytes = tuple([net_test.ByteToHex(b) for b in solicited[-3:]])
   solicited = "ff02::1:ff%s:%s%s" % last3bytes
   packet = (scapy.IPv6(src=srcaddr, dst=solicited) /

@@ -16,9 +16,6 @@
 
 import unittest
 
-import errno
-from socket import *
-
 import multinetwork_base
 import net_test
 
