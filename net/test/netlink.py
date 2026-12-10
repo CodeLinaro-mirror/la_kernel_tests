@@ -62,7 +62,7 @@ def MakeConstantPrefixes(prefixes):
   return sorted(prefixes, key=len, reverse=True)
 
 
-class NetlinkSocket(object):
+class NetlinkSocket:
   """A basic netlink socket object."""
 
   BUFSIZE = 65536
