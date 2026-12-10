@@ -14,8 +14,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from errno import *  # pylint: disable=wildcard-import
-from socket import *  # pylint: disable=wildcard-import
+import errno
+import socket
 import threading
 import time
 import unittest
@@ -27,14 +27,14 @@ import net_test
 class LeakTest(net_test.NetworkTest):
 
   def testRecvfromLeak(self):
-    s = socket(AF_INET6, SOCK_DGRAM, 0)
+    s = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM, 0)
     s.bind(("::1", 0))
 
     # Call shutdown on another thread while a recvfrom is in progress.
     csocket.SetSocketTimeout(s, 2000)
     def ShutdownSocket():
       time.sleep(0.5)
-      self.assertRaisesErrno(ENOTCONN, s.shutdown, SHUT_RDWR)
+      self.assertRaisesErrno(errno.ENOTCONN, s.shutdown, socket.SHUT_RDWR)
 
     t = threading.Thread(target=ShutdownSocket)
     t.start()
@@ -54,32 +54,32 @@ class ForceSocketBufferOptionTest(net_test.NetworkTest):
   SO_RCVBUFFORCE = 33
 
   def CheckForceSocketBufferOption(self, option, force_option):
-    s = socket(AF_INET6, SOCK_DGRAM, 0)
+    s = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM, 0)
 
     # Find the minimum buffer value.
-    s.setsockopt(SOL_SOCKET, option, 0)
-    minbuf = s.getsockopt(SOL_SOCKET, option)
+    s.setsockopt(socket.SOL_SOCKET, option, 0)
+    minbuf = s.getsockopt(socket.SOL_SOCKET, option)
 
     # Check that the force option works to set reasonable values.
     val = 4097
     self.assertGreater(2 * val, minbuf)
-    s.setsockopt(SOL_SOCKET, force_option, val)
-    self.assertEqual(2 * val, s.getsockopt(SOL_SOCKET, option))
+    s.setsockopt(socket.SOL_SOCKET, force_option, val)
+    self.assertEqual(2 * val, s.getsockopt(socket.SOL_SOCKET, option))
 
     # Check that the force option sets at least the minimum value instead
     # of a negative value on integer overflow. Because the kernel multiplies
     # passed-in values by 2, pick a value that becomes a small negative number
     # if treated as signed.
     bogusval = 2 ** 31 - val
-    s.setsockopt(SOL_SOCKET, force_option, bogusval)
-    self.assertLessEqual(minbuf, s.getsockopt(SOL_SOCKET, option))
+    s.setsockopt(socket.SOL_SOCKET, force_option, bogusval)
+    self.assertLessEqual(minbuf, s.getsockopt(socket.SOL_SOCKET, option))
     s.close()
 
   def testRcvBufForce(self):
-    self.CheckForceSocketBufferOption(SO_RCVBUF, self.SO_RCVBUFFORCE)
+    self.CheckForceSocketBufferOption(socket.SO_RCVBUF, self.SO_RCVBUFFORCE)
 
   def testSndBufForce(self):
-    self.CheckForceSocketBufferOption(SO_SNDBUF, self.SO_SNDBUFFORCE)
+    self.CheckForceSocketBufferOption(socket.SO_SNDBUF, self.SO_SNDBUFFORCE)
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@
 
 import errno
 import fcntl
-from socket import *  # pylint: disable=wildcard-import
+import socket
 import unittest
 
 import csocket
@@ -43,18 +43,19 @@ def KillAddrIoctl(addr):
   Raises:
     ValueError: If addr is of an unsupported address family.
   """
-  family, _, _, _, _ = getaddrinfo(addr, None, AF_UNSPEC, SOCK_DGRAM, 0,
-                                   AI_NUMERICHOST)[0]
-  if family == AF_INET6:
-    addr = inet_pton(AF_INET6, addr)
+  family, _, _, _, _ = socket.getaddrinfo(
+      addr, None, socket.AF_UNSPEC, socket.SOCK_DGRAM, 0,
+      socket.AI_NUMERICHOST)[0]
+  if family == socket.AF_INET6:
+    addr = socket.inet_pton(socket.AF_INET6, addr)
     ifreq = In6Ifreq((addr, 128, LOOPBACK_IFINDEX)).Pack()
-  elif family == AF_INET:
-    addr = inet_pton(AF_INET, addr)
-    sockaddr = csocket.SockaddrIn((AF_INET, 0, addr)).Pack()
+  elif family == socket.AF_INET:
+    addr = socket.inet_pton(socket.AF_INET, addr)
+    sockaddr = csocket.SockaddrIn((socket.AF_INET, 0, addr)).Pack()
     ifreq = Ifreq((LOOPBACK_DEV, sockaddr)).Pack()
   else:
     raise ValueError('Address family %r not supported.' % family)
-  datagram_socket = socket(family, SOCK_DGRAM)
+  datagram_socket = socket.socket(family, socket.SOCK_DGRAM)
   try:
     fcntl.ioctl(datagram_socket.fileno(), SIOCKILLADDR, ifreq)
   finally:
@@ -62,10 +63,12 @@ def KillAddrIoctl(addr):
 
 # For convenience.
 def CreateIPv4SocketPair():
-  return net_test.CreateSocketPair(AF_INET, SOCK_STREAM, IPV4_LOOPBACK_ADDR)
+  return net_test.CreateSocketPair(
+      socket.AF_INET, socket.SOCK_STREAM, IPV4_LOOPBACK_ADDR)
 
 def CreateIPv6SocketPair():
-  return net_test.CreateSocketPair(AF_INET6, SOCK_STREAM, IPV6_LOOPBACK_ADDR)
+  return net_test.CreateSocketPair(
+      socket.AF_INET6, socket.SOCK_STREAM, IPV6_LOOPBACK_ADDR)
 
 
 class TcpNukeAddrTest(net_test.NetworkTest):
