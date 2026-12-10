@@ -49,7 +49,7 @@ class KernelFeatureTest(net_test.NetworkTest):
 
   @classmethod
   def setUpClass(cls):
-    super(net_test.NetworkTest, cls).setUpClass()
+    super().setUpClass()
     cls.loadKernelConfig()
 
   def assertFeatureAbsent(self, feature_name):
