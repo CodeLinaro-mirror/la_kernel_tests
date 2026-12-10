@@ -392,13 +392,13 @@ class XfrmBaseTest(multinetwork_base.MultiNetworkBaseTest):
 class XfrmLazyTest(XfrmBaseTest):
   """Base test class Xfrm tests that cleans XFRM state on teardown."""
   def setUp(self):
-    super(XfrmBaseTest, self).setUp()
+    super().setUp()
     self.xfrm = xfrm.Xfrm()
     self.xfrm.FlushSaInfo()
     self.xfrm.FlushPolicyInfo()
 
   def tearDown(self):
-    super(XfrmBaseTest, self).tearDown()
+    super().tearDown()
     self.xfrm.FlushSaInfo()
     self.xfrm.FlushPolicyInfo()
     self.xfrm.close()
