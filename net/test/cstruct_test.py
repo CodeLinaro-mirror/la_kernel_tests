@@ -15,6 +15,7 @@
 # limitations under the License.
 
 import binascii
+import ctypes
 import unittest
 
 import cstruct
@@ -190,6 +191,12 @@ class CstructTest(unittest.TestCase):
     cstruct.Struct("TestC", "=BSSI", "byte1 nest2 nest3 int4", [Nested, Nested])
     with self.assertRaises(ValueError):
       cstruct.Struct("TestC", "=BSSI", "byte1 nest2 int4", [Nested, Nested])
+
+  def testCPointer(self):
+    s = TestStructA((1, 2))
+    ptr = s.CPointer()
+    self.assertEqual(s.Pack(), ctypes.string_at(ptr, len(TestStructA)))
+    self.assertEqual(s._buffer.raw, s.Pack() + b"\x00")
 
 
 if __name__ == "__main__":
