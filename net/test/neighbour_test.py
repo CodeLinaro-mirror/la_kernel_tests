@@ -62,7 +62,7 @@ class NeighbourTest(multinetwork_base.MultiNetworkBaseTest):
 
   @classmethod
   def setUpClass(cls):
-    super(NeighbourTest, cls).setUpClass()
+    super().setUpClass()
     for netid in cls.tuns:
       iface = cls.GetInterfaceName(netid)
       # This can't be set in an RA.
@@ -75,7 +75,7 @@ class NeighbourTest(multinetwork_base.MultiNetworkBaseTest):
               cls.RETRANS_TIME_MS)
 
   def setUp(self):
-    super(NeighbourTest, self).setUp()
+    super().setUp()
 
     for netid in self.tuns:
       # Clear the ND cache entries for all routers, so each test starts with
@@ -105,7 +105,7 @@ class NeighbourTest(multinetwork_base.MultiNetworkBaseTest):
         "/proc/sys/net/%s/neigh/%s/ucast_solicit" % (proto, iface), value)
 
   def tearDown(self):
-    super(NeighbourTest, self).tearDown()
+    super().tearDown()
     # It is already reset to default by TearDownClass,
     # but here we need to set it to default after each testcase.
     iface = self.GetInterfaceName(self.netid)

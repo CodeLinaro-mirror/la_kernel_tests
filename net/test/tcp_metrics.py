@@ -57,7 +57,7 @@ class TcpMetrics(genetlink.GenericNetlink):
   NL_DEBUG = ["ALL"]
 
   def __init__(self):
-    super(TcpMetrics, self).__init__()
+    super().__init__()
     # Generic netlink family IDs are dynamically assigned. Find ours.
     ctrl = genetlink.GenericNetlinkControl()
     self.family = ctrl.GetFamily(TCP_METRICS_GENL_NAME)

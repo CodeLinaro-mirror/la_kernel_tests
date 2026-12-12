@@ -55,7 +55,7 @@ class GenericNetlink(netlink.NetlinkSocket):
   NL_DEBUG = []
 
   def __init__(self):
-    super(GenericNetlink, self).__init__(netlink.NETLINK_GENERIC)
+    super().__init__(netlink.NETLINK_GENERIC)
 
   def _SendCommand(self, family, command, version, data, flags):
     genlmsghdr = Genlmsghdr((command, version))
@@ -63,7 +63,7 @@ class GenericNetlink(netlink.NetlinkSocket):
 
   def _Dump(self, family, command, version):
     msg = Genlmsghdr((command, version))
-    return super(GenericNetlink, self)._Dump(family, msg, Genlmsghdr)
+    return super()._Dump(family, msg, Genlmsghdr)
 
 
 class GenericNetlinkControl(GenericNetlink):
