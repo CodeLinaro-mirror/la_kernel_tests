@@ -339,10 +339,10 @@ class Xfrm(netlink.NetlinkSocket):
   DEBUG = False
 
   def __init__(self):
-    super(Xfrm, self).__init__(netlink.NETLINK_XFRM)
+    super().__init__(netlink.NETLINK_XFRM)
 
   def _GetConstantName(self, value, prefix):
-    return super(Xfrm, self)._GetConstantName(__name__, value, prefix)
+    return super()._GetConstantName(__name__, value, prefix)
 
   def MaybeDebugCommand(self, command, flags, data):
     if "ALL" not in self.NL_DEBUG and "XFRM" not in self.NL_DEBUG:

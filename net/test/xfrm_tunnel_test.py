@@ -314,8 +314,7 @@ class XfrmInterface(IpSecBaseInterface):
 
   def __init__(self, iface, netid, underlying_netid, ifindex, local, remote,
                version, use_null_crypt=False):
-    super(XfrmInterface, self).__init__(iface, netid, underlying_netid, local,
-                                        remote, version)
+    super().__init__(iface, netid, underlying_netid, local, remote, version)
 
     self.ifindex = ifindex
     self.xfrm_if_id = netid
