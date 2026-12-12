@@ -166,7 +166,7 @@ def Struct(name, fmt, fieldnames, substructs=None):
     def _SetValues(self, values):
       # Replace self._values with the given list. We can't do direct assignment
       # because of the __setattr__ overload on this class.
-      super(CStruct, self).__setattr__("_values", list(values))
+      super().__setattr__("_values", list(values))
 
     def _Parse(self, data):
       data = data[:self._length]
@@ -285,7 +285,7 @@ def Struct(name, fmt, fieldnames, substructs=None):
       """Returns a C pointer to the serialized structure."""
       buf = ctypes.create_string_buffer(self.Pack())
       # Store the C buffer in the object so it doesn't get garbage collected.
-      super(CStruct, self).__setattr__("_buffer", buf)
+      super().__setattr__("_buffer", buf)
       return ctypes.addressof(self._buffer)
 
   return CStruct

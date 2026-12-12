@@ -287,7 +287,7 @@ class IPRoute(netlink.NetlinkSocket):
     return self._NlAttr(nla_type, interface.encode() + b"\x00")
 
   def _GetConstantName(self, value, prefix):
-    return super(IPRoute, self)._GetConstantName(__name__, value, prefix)
+    return super()._GetConstantName(__name__, value, prefix)
 
   def _Decode(self, command, msg, nla_type, nla_data, nested):
     """Decodes netlink attributes to Python types.
@@ -404,7 +404,7 @@ class IPRoute(netlink.NetlinkSocket):
     return name, data
 
   def __init__(self):
-    super(IPRoute, self).__init__(netlink.NETLINK_ROUTE)
+    super().__init__(netlink.NETLINK_ROUTE)
 
   def _AddressFamily(self, version):
     return {4: AF_INET, 6: AF_INET6}[version]
@@ -419,7 +419,7 @@ class IPRoute(netlink.NetlinkSocket):
       if flags & (netlink.NLM_F_REPLACE | netlink.NLM_F_CREATE) == 0:
         flags |= netlink.NLM_F_CREATE | netlink.NLM_F_EXCL
 
-    super(IPRoute, self)._SendNlRequest(command, data, flags)
+    super()._SendNlRequest(command, data, flags)
 
   def _Rule(self, version, is_add, rule_type, table, match_nlattr, priority):
     """Python equivalent of "ip rule <add|del> <match_cond> lookup <table>".

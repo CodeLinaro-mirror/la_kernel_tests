@@ -425,7 +425,7 @@ class TCPAcceptTest(multinetwork_base.InboundMarkingTest):
 
   @classmethod
   def setUpClass(cls):
-    super(TCPAcceptTest, cls).setUpClass()
+    super().setUpClass()
 
     # Open a port so we can observe SYN+ACKs. Since it's a dual-stack socket it
     # will accept both IPv4 and IPv6 connections. We do this here instead of in
@@ -597,7 +597,7 @@ class RIOTest(multinetwork_base.MultiNetworkBaseTest):
   """
 
   def setUp(self):
-    super(RIOTest, self).setUp()
+    super().setUp()
     self.NETID = random.choice(self.NETIDS)
     self.IFACE = self.GetInterfaceName(self.NETID)
     # return sysctls to default values before each test case
