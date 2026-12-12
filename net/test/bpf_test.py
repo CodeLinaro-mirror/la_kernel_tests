@@ -209,7 +209,7 @@ INS_BPF_PARAM_STORE = [
 class BpfTest(net_test.NetworkTest):
 
   def setUp(self):
-    super(BpfTest, self).setUp()
+    super().setUp()
     self.map_fd = None
     self.prog_fd = None
     self.sock = None
@@ -224,7 +224,7 @@ class BpfTest(net_test.NetworkTest):
     if self.sock:
       self.sock.close()
       self.sock = None
-    super(BpfTest, self).tearDown()
+    super().tearDown()
 
   def testCreateMap(self):
     key, value = 1, 1
@@ -494,7 +494,7 @@ class BpfCgroupTest(net_test.NetworkTest):
 
   @classmethod
   def setUpClass(cls):
-    super(BpfCgroupTest, cls).setUpClass()
+    super().setUpClass()
     # os.open() throws exception on failure
     cls._cg_fd = os.open("/sys/fs/cgroup", os.O_DIRECTORY | os.O_RDONLY)
 
@@ -503,10 +503,10 @@ class BpfCgroupTest(net_test.NetworkTest):
     if cls._cg_fd is not None:
       os.close(cls._cg_fd)
       cls._cg_fd = None
-    super(BpfCgroupTest, cls).tearDownClass()
+    super().tearDownClass()
 
   def setUp(self):
-    super(BpfCgroupTest, self).setUp()
+    super().setUp()
     self.prog_fd = None
     self.map_fd = None
     self.cg_inet_ingress = BpfProgGetFdById(
@@ -548,7 +548,7 @@ class BpfCgroupTest(net_test.NetworkTest):
                     BPF_CGROUP_INET_SOCK_CREATE)
       os.close(self.cg_inet_sock_create)
       self.cg_inet_sock_create = None
-    super(BpfCgroupTest, self).tearDown()
+    super().tearDown()
 
   def testCgroupBpfAttach(self):
     self.prog_fd = BpfProgLoad(BPF_PROG_TYPE_CGROUP_SKB, INS_BPF_EXIT_BLOCK)

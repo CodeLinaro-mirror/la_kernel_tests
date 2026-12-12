@@ -779,10 +779,10 @@ class InboundMarkingTest(MultiNetworkBaseTest):
 
   @classmethod
   def setUpClass(cls):
-    super(InboundMarkingTest, cls).setUpClass()
+    super().setUpClass()
     cls.SetInboundMarks(True)
 
   @classmethod
   def tearDownClass(cls):
     cls.SetInboundMarks(False)
-    super(InboundMarkingTest, cls).tearDownClass()
+    super().tearDownClass()

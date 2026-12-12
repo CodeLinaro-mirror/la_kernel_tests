@@ -323,7 +323,7 @@ class SocketExceptionThread(threading.Thread):
 
   def __init__(self, sock, operation):
     self.exception = None
-    super(SocketExceptionThread, self).__init__()
+    super().__init__()
     self.daemon = True
     self.sock = sock
     self.operation = operation

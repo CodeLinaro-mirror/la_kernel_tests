@@ -156,7 +156,7 @@ class SockDiagBaseTest(multinetwork_base.MultiNetworkBaseTest):
         lambda sock: self.sock_diag.CloseSocketFromFd(sock))
 
   def setUp(self):
-    super(SockDiagBaseTest, self).setUp()
+    super().setUp()
     self.sock_diag = sock_diag.SockDiag()
     self.socketpairs = {}
 
@@ -164,7 +164,7 @@ class SockDiagBaseTest(multinetwork_base.MultiNetworkBaseTest):
     for socketpair in list(self.socketpairs.values()):
       for s in socketpair:
         s.close()
-    super(SockDiagBaseTest, self).tearDown()
+    super().tearDown()
 
 
 class SockDiagTest(SockDiagBaseTest):
@@ -497,7 +497,7 @@ class SocketExceptionThread(threading.Thread):
 
   def __init__(self, sock, operation):
     self.exception = None
-    super(SocketExceptionThread, self).__init__()
+    super().__init__()
     self.daemon = True
     self.sock = sock
     self.operation = operation
@@ -541,7 +541,7 @@ class TcpRcvWindowTest(tcp_test.TcpBaseTest, SockDiagBaseTest):
   TCP_DEFAULT_INIT_RWND = "/proc/sys/net/ipv4/tcp_default_init_rwnd"
 
   def setUp(self):
-    super(TcpRcvWindowTest, self).setUp()
+    super().setUp()
     self.assertRaisesErrno(ENOENT, open, self.TCP_DEFAULT_INIT_RWND, "w")
 
   def checkInitRwndSize(self, version, netid):
@@ -578,7 +578,7 @@ class TcpRcvWindowTest(tcp_test.TcpBaseTest, SockDiagBaseTest):
 class SockDestroyTcpTest(tcp_test.TcpBaseTest, SockDiagBaseTest):
 
   def setUp(self):
-    super(SockDestroyTcpTest, self).setUp()
+    super().setUp()
     self.netid = random.choice(list(self.tuns.keys()))
 
   def ExpectRst(self, msg):
@@ -807,7 +807,7 @@ class PollOnCloseTest(tcp_test.TcpBaseTest, SockDiagBaseTest):
   POLLIN_ERR_HUP = select.POLLIN | select.POLLERR | select.POLLHUP
 
   def setUp(self):
-    super(PollOnCloseTest, self).setUp()
+    super().setUp()
     self.netid = random.choice(list(self.tuns.keys()))
 
   POLL_FLAGS = [(select.POLLIN, "IN"), (select.POLLOUT, "OUT"),

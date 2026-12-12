@@ -36,7 +36,7 @@ class TcpFastOpenTest(multinetwork_base.MultiNetworkBaseTest):
 
   @classmethod
   def setUpClass(cls):
-    super(TcpFastOpenTest, cls).setUpClass()
+    super().setUpClass()
     cls.tcp_metrics = tcp_metrics.TcpMetrics()
 
   def TFOClientSocket(self, version, netid):

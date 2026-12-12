@@ -52,7 +52,7 @@ class PingReplyThread(threading.Thread):
   LINK_MTU = 1300
 
   def __init__(self, tun, mymac, routermac, routeraddr):
-    super(PingReplyThread, self).__init__()
+    super().__init__()
     self._tun = tun
     self._started_flag = False
     self._stopped_flag = False
@@ -234,7 +234,7 @@ class Ping6Test(multinetwork_base.MultiNetworkBaseTest):
 
   @classmethod
   def setUpClass(cls):
-    super(Ping6Test, cls).setUpClass()
+    super().setUpClass()
     cls.reply_threads = {}
     for netid in cls.NETIDS:
       cls.reply_threads[netid] = PingReplyThread(
@@ -251,10 +251,10 @@ class Ping6Test(multinetwork_base.MultiNetworkBaseTest):
   def tearDownClass(cls):
     cls.StopReplyThreads()
     cls.ClearDefaultNetwork()
-    super(Ping6Test, cls).tearDownClass()
+    super().tearDownClass()
 
   def setUp(self):
-    super(Ping6Test, self).setUp()
+    super().setUp()
     self.ifname = self.GetInterfaceName(self.netid)
     self.ifindex = self.ifindices[self.netid]
     self.lladdr = net_test.GetLinkAddress(self.ifname, True)

@@ -42,7 +42,7 @@ def CauseOops():
 class CloseFileDescriptorThread(threading.Thread):
 
   def __init__(self, fd):
-    super(CloseFileDescriptorThread, self).__init__()
+    super().__init__()
     self.daemon = True
     self._fd = fd
     self.finished = False

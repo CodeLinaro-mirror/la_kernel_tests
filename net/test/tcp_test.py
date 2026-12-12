@@ -57,7 +57,7 @@ class TcpBaseTest(multinetwork_base.MultiNetworkBaseTest):
 
   def tearDown(self):
     self.CloseSockets()
-    super(TcpBaseTest, self).tearDown()
+    super().tearDown()
 
   def OpenListenSocket(self, version, netid):
     family = {4: AF_INET, 5: AF_INET6, 6: AF_INET6}[version]
@@ -69,13 +69,12 @@ class TcpBaseTest(multinetwork_base.MultiNetworkBaseTest):
     return s
 
   def _ReceiveAndExpectResponse(self, netid, packet, reply, msg):
-    pkt = super(TcpBaseTest, self)._ReceiveAndExpectResponse(netid, packet,
-                                                             reply, msg)
+    pkt = super()._ReceiveAndExpectResponse(netid, packet, reply, msg)
     self.last_packet = pkt
     return pkt
 
   def ReceivePacketOn(self, netid, packet):
-    super(TcpBaseTest, self).ReceivePacketOn(netid, packet)
+    super().ReceivePacketOn(netid, packet)
     self.last_packet = packet
 
   def ReceiveRstPacketOn(self, netid):
@@ -84,7 +83,7 @@ class TcpBaseTest(multinetwork_base.MultiNetworkBaseTest):
                          self.last_packet)
     desc, rst = packets.RST(self.version, self.remoteaddr, self.myaddr,
                             ack)
-    super(TcpBaseTest, self).ReceivePacketOn(netid, rst)
+    super().ReceivePacketOn(netid, rst)
 
   def RstPacket(self):
     return packets.RST(self.version, self.myaddr, self.remoteaddr,
@@ -96,7 +95,7 @@ class TcpBaseTest(multinetwork_base.MultiNetworkBaseTest):
 
   def ExpectPacketOn(self, netid, msg, pkt):
     self.sent_fin |= (pkt.getlayer("TCP").flags & packets.TCP_FIN) != 0
-    return super(TcpBaseTest, self).ExpectPacketOn(netid, msg, pkt)
+    return super().ExpectPacketOn(netid, msg, pkt)
 
   def IncomingConnection(self, version, end_state, netid):
     self.s = self.OpenListenSocket(version, netid)

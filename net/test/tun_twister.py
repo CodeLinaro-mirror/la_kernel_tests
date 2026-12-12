@@ -194,7 +194,7 @@ class TapTwister(TunTwister):
       validator: Function taking one scapy packet object argument.
       drop_multicast: Drop Ethernet multicast packets
     """
-    super(TapTwister, self).__init__(fd=fd, validator=validator)
+    super().__init__(fd=fd, validator=validator)
     self._drop_multicast = drop_multicast
 
   def _DropPacket(self, packet):
@@ -209,6 +209,6 @@ class TapTwister(TunTwister):
     """Swap the src and dst in the ethernet and IP headers."""
     packet.src, packet.dst = packet.dst, packet.src
     ip_layer = packet.payload
-    twisted_ip_layer = super(TapTwister, cls).TwistPacket(ip_layer)
+    twisted_ip_layer = super().TwistPacket(ip_layer)
     packet.payload = twisted_ip_layer
     return packet
