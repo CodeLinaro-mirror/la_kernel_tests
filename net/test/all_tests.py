@@ -74,7 +74,7 @@ def FilterTests(suite, exclude_test_ids):
   return new_suite
 
 
-def RunTests(modules_to_test, excludes=None):
+def RunTests(modules_to_test, excludes=None, test_name_patterns=None):
   print('Running on %s %s %s %s/%s-%sbit%s%s'
         % (net_test.SYSNAME, net_test.RELEASE, net_test.LINUX_VERSION,
            net_test.TRUE_ARCH, net_test.ARCH, net_test.BITNESS,
@@ -89,25 +89,47 @@ def RunTests(modules_to_test, excludes=None):
     if hasattr(sys.modules[name], 'InjectTests'):
       sys.modules[name].InjectTests()
 
-  test_suite = unittest.defaultTestLoader.loadTestsFromNames(modules_to_test)
+  test_loader = unittest.TestLoader()
+  if test_name_patterns:
+    # PythonTestBase passes the full Tradefed 'Class#method' filter when the
+    # method name contains non-word chars (e.g. '-' or ',' in xfrm tests, or
+    # '*' wildcards), while unittest.TestLoader matches 'module.Class.method'.
+    # Prefix module-less 'Class#method*' wildcards with '*.' so they match the
+    # module-qualified test name without altering plain '-k' globs.
+    module_prefixes = tuple(f'{m}.' for m in modules_to_test)
+    patterns = []
+    for raw_pattern in test_name_patterns:
+      pattern = raw_pattern.replace('#', '.')
+      if '*' not in pattern:
+        pattern = f'*{pattern}*'
+      elif (
+          '#' in raw_pattern
+          and not pattern.startswith('*')
+          and not pattern.startswith(module_prefixes)
+      ):
+        pattern = f'*.{pattern}'
+      patterns.append(pattern)
+    test_loader.testNamePatterns = patterns
+  test_suite = test_loader.loadTestsFromNames(modules_to_test)
 
   # Filter the tests if exclude patterns are provided
   if excludes:
     test_suite = FilterTests(test_suite, excludes)
 
-  assert test_suite.countTestCases() > 0, (
-      'Inconceivable: no tests found or all tests are filtered out! Command'
-      ' line: %s'
-      % ' '.join(sys.argv)
-  )
+  if not test_name_patterns:
+    assert test_suite.countTestCases() > 0, (
+        'Inconceivable: no tests found or all tests are filtered out! Command'
+        ' line: %s'
+        % ' '.join(sys.argv)
+    )
 
   runner = unittest.TextTestRunner(verbosity=2)
   result = runner.run(test_suite)
   sys.exit(not result.wasSuccessful())
 
 
-if __name__ == '__main__':
-  # Use argparse to handle the exclude option and positional arguments
+def Main():
+  # Use argparse to handle filter options and positional module arguments.
   parser = argparse.ArgumentParser(
       description='Run network tests.',
       formatter_class=argparse.ArgumentDefaultsHelpFormatter,
@@ -120,6 +142,16 @@ if __name__ == '__main__':
       help=(
           'Do not run tests with the exact specified ID. Can be used multiple'
           ' times.'
+      ),
+  )
+
+  parser.add_argument(
+      '-k',
+      action='append',
+      dest='test_name_patterns',
+      help=(
+          'Only run test methods and classes matching the pattern or substring.'
+          ' Can be used multiple times.'
       ),
   )
 
@@ -137,4 +169,12 @@ if __name__ == '__main__':
   # Determine which modules to run
   modules_to_run = args.modules or all_test_modules
 
-  RunTests(modules_to_run, excludes=args.excludes)
+  RunTests(
+      modules_to_run,
+      excludes=args.excludes,
+      test_name_patterns=args.test_name_patterns,
+  )
+
+
+if __name__ == '__main__':
+  Main()

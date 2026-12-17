@@ -14,14 +14,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import sys
-
 import all_tests
 import gki
 
 if __name__ == '__main__':
   gki.IS_GKI = True
-  if len(sys.argv) > 1:
-    all_tests.RunTests(sys.argv[1:])
-  else:
-    all_tests.RunTests(all_tests.all_test_modules)
+  all_tests.Main()
