@@ -296,10 +296,11 @@ class MultiNetworkBaseTest(net_test.NetworkTest):
 
       # Configure routing and addressing.
       #
-      # IPv6 uses autoconf for everything, except if per-device autoconf routing
-      # tables are not supported, in which case the default route (only) is
-      # configured manually. For IPv4 we have to manually configure addresses,
-      # routes, and neighbour cache entries (since we don't reply to ARP or ND).
+      # IPv6 uses autoconf for everything, except if per-device autoconf
+      # routing tables are not supported, in which case the on-link and default
+      # routes are configured manually. For IPv4 we have to manually configure
+      # addresses, routes, and neighbour cache entries (since we don't reply to
+      # ARP or ND).
       #
       # Since deleting addresses also causes routes to be deleted, we need to
       # be careful with ordering or the delete commands will fail with ENOENT.
