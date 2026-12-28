@@ -289,8 +289,8 @@ int dup_cloexec(int oldfd) {
 // from userspace by passing syscalls with the map file descriptor. This class
 // is used to generalize the procedure of interacting with eBPF maps and hide
 // the implementation detail from other process. Besides the basic syscalls
-// wrapper, it also provides some useful helper functions as well as an iterator
-// nested class to iterate the map more easily.
+// wrapper, it also provides some useful helper functions such as iterate() and
+// forAll() to iterate the map more easily.
 //
 // NOTE: A kernel eBPF map may be accessed by both kernel and userspace
 // processes at the same time. Or if the map is pinned as a virtual file, it can
@@ -304,7 +304,7 @@ class BpfMapRO {
     BpfMapRO<Key, Value>() {};
 
     // explicitly force no copy constructor, since it would need to dup the fd
-    // (later on, for testing, we still make available a copy assignment operator)
+    // (copy and move assignment operators are also deleted below)
     BpfMapRO<Key, Value>(const BpfMapRO<Key, Value>&) = delete;
 
   protected:
@@ -466,10 +466,9 @@ class BpfMapRO {
         if (mMapFd.ok()) abortOnMismatch(/* writable */ false);  // false isn't ideal
     }
 
-    // unique_fd has an implicit int conversion defined, which combined with the above
-    // reset(int) would result in double ownership of the fd, hence we either need a custom
-    // implementation of reset(unique_fd), or to delete it and thus cause compile failures
-    // to catch this and prevent it.
+    // Delete reset(unique_fd) so passing a unique_fd (for example, if switched
+    // to a unique_fd with an implicit int conversion) fails at compile time
+    // instead of risking double ownership of the fd.
     void reset(unique_fd fd) = delete;
 
     [[clang::reinitializes]] void reset() {
