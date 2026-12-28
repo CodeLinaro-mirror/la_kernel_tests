@@ -134,7 +134,8 @@ def SocketUDPLoopBack(packet_count, version, prog_fd):
 
 
 # The main code block for eBPF packet counting program. It takes a preloaded
-# key from BPF_REG_0 and use it to look up the bpf map, if the element does not
+# key from the stack (BPF_REG_10 + key_offset, stored by INS_BPF_PARAM_STORE)
+# and uses it to look up the bpf map; if the element does not
 # exist in the map yet, the program will update the map with a new <key, 1>
 # pair. Otherwise it will jump to next code block to handle it.
 # REG0: register storing return value from helper function and the final return
@@ -150,7 +151,7 @@ def SocketUDPLoopBack(packet_count, version, prog_fd):
 def BpfFuncCountPacketInit(map_fd):
   key_pos = BPF_REG_7
   return [
-      # Get a preloaded key from BPF_REG_0 and store it at BPF_REG_7
+      # Compute stack address of preloaded key (BPF_REG_10 + key_offset) in BPF_REG_7
       BpfMov64Reg(key_pos, BPF_REG_10),
       BpfAlu64Imm(BPF_ADD, key_pos, key_offset),
       # Load map fd and look up the key in the map

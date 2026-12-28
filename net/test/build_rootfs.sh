@@ -463,7 +463,7 @@ else
     fi
 fi
 
-# Unmount the initial ramdisk
+# Unmount the rootfs filesystem (or write the modified partition back to disk)
 if [[ ${rootfs_partition} = "raw" ]]; then
     sudo umount "${mount}"
 else
