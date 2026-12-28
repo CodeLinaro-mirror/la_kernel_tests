@@ -132,9 +132,9 @@ def _MakeMsgControl(optlist):
   Takes a list of cmsg attributes. Each attribute is a tuple of:
    - level: An integer, e.g., SOL_IPV6.
    - type: An integer, the option identifier, e.g., IPV6_HOPLIMIT.
-   - data: The option data. This is either a string or an integer. If it's an
-     integer it will be written as an unsigned integer in host byte order. If
-     it's a string, it's used as is.
+   - data: The option data. This is a bytes object, an integer, or a
+     ctypes.c_uint32. If it's an integer or ctypes.c_uint32 it will be written
+     as an unsigned integer in host byte order. If it's bytes, it's used as is.
 
   Data is padded to an integer multiple of CMSG_ALIGNTO.
 
@@ -142,10 +142,10 @@ def _MakeMsgControl(optlist):
     optlist: A list of tuples describing cmsg options.
 
   Returns:
-    A string, a binary blob usable as the control data for a sendmsg call.
+    A bytes object, a binary blob usable as the control data for a sendmsg call.
 
   Raises:
-    TypeError: Option data is neither an integer nor a string.
+    TypeError: Option data is not bytes, an integer, or a ctypes.c_uint32.
   """
   msg_control = b""
 
@@ -221,7 +221,7 @@ def Sendmsg(s, to, data, control, flags):
   Args:
     s: A Python socket object. Becomes sockfd.
     to: An address tuple, or a SockaddrIn[6] struct. Becomes msg->msg_name.
-    data: A string, the data to write. Goes into msg->msg_iov.
+    data: A bytes object, the data to write. Goes into msg->msg_iov.
     control: A list of cmsg options. Becomes msg->msg_control.
     flags: An integer. Becomes msg->msg_flags.
 
@@ -302,7 +302,8 @@ def Recvmsg(s, buflen, controllen, flags, addrlen=len(SockaddrStorage)):
     controllen: An integer, the maximum size of the cmsg buffer.
 
   Returns:
-    A tuple of received bytes, socket address tuple, and cmsg list.
+    A tuple of received bytes, source address (SockaddrIn, SockaddrIn6,
+    SockaddrStorage, raw bytes, or None), and cmsg list.
 
   Raises:
     socket.error: If recvmsg fails.
