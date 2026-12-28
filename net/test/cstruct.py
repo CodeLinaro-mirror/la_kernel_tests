@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A simple module for declaring C-like structures.
+r"""A simple module for declaring C-like structures.
 
 Example usage:
 
@@ -31,30 +31,30 @@ Example usage:
 >>> print(n1)
 NLMsgHdr(length=44, type=32, flags=2, seq=0, pid=491)
 >>>
->>> n2 = NLMsgHdr("\x2c\x00\x00\x00\x21\x00\x02\x00"
-...               "\x00\x00\x00\x00\xfe\x01\x00\x00" + "junk at end")
+>>> n2 = NLMsgHdr(b"\x2c\x00\x00\x00\x21\x00\x02\x00"
+...               b"\x00\x00\x00\x00\xfe\x01\x00\x00" + b"junk at end")
 >>> print(n2)
 NLMsgHdr(length=44, type=33, flags=2, seq=0, pid=510)
 >>>
->>> n3 = netlink.NLMsgHdr() # Zero-initialized
+>>> n3 = NLMsgHdr() # Zero-initialized
 >>> print(n3)
 NLMsgHdr(length=0, type=0, flags=0, seq=0, pid=0)
 >>>
->>> n4 = netlink.NLMsgHdr(length=44, type=33) # Other fields zero-initialized
+>>> n4 = NLMsgHdr(length=44, type=33) # Other fields zero-initialized
 >>> print(n4)
 NLMsgHdr(length=44, type=33, flags=0, seq=0, pid=0)
 >>>
 >>> # Serialize to raw bytes.
-... print(n1.Pack().encode("hex"))
+... print(n1.Pack().hex())
 2c0000002000020000000000eb010000
 >>>
 >>> # Parse the beginning of a byte stream as a struct, and return the struct
 ... # and the remainder of the stream for further reading.
-... data = ("\x2c\x00\x00\x00\x21\x00\x02\x00"
-...         "\x00\x00\x00\x00\xfe\x01\x00\x00"
-...         "more data")
+... data = (b"\x2c\x00\x00\x00\x21\x00\x02\x00"
+...         b"\x00\x00\x00\x00\xfe\x01\x00\x00"
+...         b"more data")
 >>> cstruct.Read(data, NLMsgHdr)
-(NLMsgHdr(length=44, type=33, flags=2, seq=0, pid=510), 'more data')
+(NLMsgHdr(length=44, type=33, flags=2, seq=0, pid=510), b'more data')
 >>>
 >>> # Structs can contain one or more nested structs. The nested struct types
 ... # are specified in a list as an optional last argument. Nested structs may

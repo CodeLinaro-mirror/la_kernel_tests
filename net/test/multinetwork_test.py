@@ -369,10 +369,10 @@ class MarkTest(multinetwork_base.InboundMarkingTest):
     Args:
       version: An integer, 4 or 6.
       gen_packet: A function taking an IP version (an integer), a source
-        address and a destination address (strings), and returning a scapy
-        packet.
+        address and a destination address (strings), and returning a
+        (description, scapy packet) tuple.
       gen_reply: A function taking the same arguments as gen_packet,
-        plus a scapy packet, and returning a scapy packet.
+        plus a scapy packet, and returning a (description, scapy packet) tuple.
     """
     for netid, iif, ip_if, myaddr, remoteaddr in self.Combinations(version):
       # Generate a test packet.

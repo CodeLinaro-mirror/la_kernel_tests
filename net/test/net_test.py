@@ -578,7 +578,7 @@ class NetworkTest(unittest.TestCase):
                         "([0-9a-f]+)"                   # sp
                         "%s"                            # icmp has spaces
                         % (addrlen, addrlen, end_regexp))
-    # Return a list of lists with only source / dest addresses for now.
+    # Return a list of lists of parsed socket fields for now.
     # TODO: consider returning a dict or namedtuple instead.
     out = []
     for line in lines:
